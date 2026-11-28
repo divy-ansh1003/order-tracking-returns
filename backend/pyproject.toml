@@ -1,0 +1,43 @@
+[project]
+name = "order-tracking-backend"
+version = "0.1.0"
+description = "Order tracking and returns MVP - backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi[standard]>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic-settings>=2.4",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.2",
+    "alembic>=1.13",
+    # Added later, as the backlog reaches them:
+    #   "pyjwt", "passlib[bcrypt]"  (B-07, B-17)
+    #   "slowapi"                   (B-08)
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16.2",
+    "pytest>=8.3",
+    "ruff>=0.6",
+    "testcontainers[postgres]>=4.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["integration: needs Docker (Testcontainers Postgres)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+# The local alembic/ folder would otherwise make ruff treat the alembic package as ours
+known-third-party = ["alembic"]
