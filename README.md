@@ -142,4 +142,4 @@ uv run alembic upgrade head
 
 ## What's next
 
-Day 1 of the 6-day plan is in: the 18 tables, demo data and the refund calculator. Next: OTP login, the orders API, shipments and the courier webhook. See `docs/code-walkthrough.md` for how the code fits together.
+Days 1–2 of the 6-day plan are in: the 18 tables, demo data, the refund calculator, OTP sign-in, the orders API, shipments and the signed courier webhook with its simulator. Next: returns, refunds and the notification worker. See `docs/code-walkthrough.md` for how the code fits together, including a Swagger walkthrough.
