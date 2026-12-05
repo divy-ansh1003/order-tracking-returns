@@ -1,5 +1,5 @@
 // AD-1: admin sign-in.
-// TODO (B-17, B-24): call POST /api/v1/admin/auth/login and keep the JWT in memory.
+// TODO (B-22): call POST /api/v1/admin/auth/login and keep the JWT in memory.
 export function AdminLoginPage() {
   return (
     <section className="mx-auto max-w-md">
@@ -14,7 +14,7 @@ export function AdminLoginPage() {
           <input type="password" required className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
         </label>
         <button type="submit" disabled className="w-full rounded-md bg-slate-400 px-4 py-2 font-medium text-white">
-          Sign in (coming in Sprint 3)
+          Sign in (coming in Sprint 4)
         </button>
       </form>
     </section>

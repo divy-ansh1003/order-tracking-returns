@@ -9,7 +9,7 @@ from app.core.config import get_settings
 
 
 class Base(DeclarativeBase):
-    """All SQLAlchemy models inherit from this (B-03 adds the 7 tables)."""
+    """All SQLAlchemy models inherit from this. app/db/models.py imports every model."""
 
 
 engine = create_engine(get_settings().database_url, pool_pre_ping=True)

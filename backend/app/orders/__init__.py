@@ -1,4 +1,4 @@
-"""Guest lookup, order detail, admin order list and status changes.
+"""Orders, items, payments, cancellation, status rollup from shipments, admin test orders.
 
-Backlog: B-05, B-07, B-09, B-18, B-19.
+Backlog: B-04, B-06, B-09, B-18.
 """

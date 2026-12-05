@@ -1,1 +1,1 @@
-"""Append-only status history for orders and returns (B-15, B-22)."""
+"""Append-only status history for orders, shipments, returns and refunds."""

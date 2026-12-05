@@ -13,6 +13,8 @@ dependencies = [
     # Added later, as the backlog reaches them:
     #   "pyjwt", "passlib[bcrypt]"  (B-07, B-17)
     #   "slowapi"                   (B-08)
+    "bcrypt>=5.1.0",
+    "pyjwt>=2.15.1",
 ]
 
 [dependency-groups]

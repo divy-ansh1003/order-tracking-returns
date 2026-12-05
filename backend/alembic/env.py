@@ -5,11 +5,9 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+import app.db.models  # noqa: F401  (registers all 18 tables with Base.metadata)
 from app.core.config import get_settings
 from app.db.session import Base
-
-# Import model modules here once they exist (B-03) so autogenerate can see them, e.g.:
-# from app.orders import models as _order_models  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

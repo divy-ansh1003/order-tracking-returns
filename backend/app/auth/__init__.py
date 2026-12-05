@@ -1,1 +1,1 @@
-"""Admin login, JWT issue and validation, guest order token (B-07, B-17)."""
+"""Phone OTP login, customer and admin JWTs (B-05, B-22)."""
