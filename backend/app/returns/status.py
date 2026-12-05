@@ -1,13 +1,16 @@
-"""Return lifecycle. See the PRD "Status flows" diagram.
+"""Return and exchange status. See "State machines" in Design v2.
 
-TODO (B-10..B-14): fill in ALLOWED_NEXT:
-    REQUESTED -> APPROVED | REJECTED | CANCELLED
-    APPROVED -> PICKED_UP | CANCELLED
-    PICKED_UP -> RECEIVED
-    RECEIVED -> REFUNDED | REJECTED
+RETURN:   REQUESTED -> APPROVED -> PICKED_UP -> RECEIVED -> REFUND_INITIATED -> REFUNDED
+EXCHANGE: REQUESTED -> APPROVED -> PICKED_UP -> RECEIVED -> REPLACEMENT_SHIPPED -> COMPLETED
+An exchange whose new size has sold out by RECEIVED becomes a refund (RECEIVED -> REFUND_INITIATED).
 """
 
 from enum import StrEnum
+
+
+class ReturnType(StrEnum):
+    RETURN = "RETURN"
+    EXCHANGE = "EXCHANGE"
 
 
 class ReturnStatus(StrEnum):
@@ -15,7 +18,10 @@ class ReturnStatus(StrEnum):
     APPROVED = "APPROVED"
     PICKED_UP = "PICKED_UP"
     RECEIVED = "RECEIVED"
+    REFUND_INITIATED = "REFUND_INITIATED"
     REFUNDED = "REFUNDED"
+    REPLACEMENT_SHIPPED = "REPLACEMENT_SHIPPED"
+    COMPLETED = "COMPLETED"
     REJECTED = "REJECTED"
     CANCELLED = "CANCELLED"
 
@@ -27,5 +33,13 @@ class ReturnStatus(StrEnum):
 
 
 ALLOWED_NEXT: dict[ReturnStatus, frozenset[ReturnStatus]] = {
-    # TODO
+    ReturnStatus.REQUESTED: frozenset({ReturnStatus.APPROVED, ReturnStatus.REJECTED}),
+    ReturnStatus.APPROVED: frozenset({ReturnStatus.PICKED_UP, ReturnStatus.CANCELLED}),
+    ReturnStatus.PICKED_UP: frozenset({ReturnStatus.RECEIVED}),
+    ReturnStatus.RECEIVED: frozenset(
+        {ReturnStatus.REFUND_INITIATED, ReturnStatus.REPLACEMENT_SHIPPED, ReturnStatus.REJECTED}
+    ),
+    ReturnStatus.REFUND_INITIATED: frozenset({ReturnStatus.REFUNDED}),
+    ReturnStatus.REPLACEMENT_SHIPPED: frozenset({ReturnStatus.COMPLETED}),
+    # REFUNDED, COMPLETED, REJECTED and CANCELLED are final.
 }

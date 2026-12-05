@@ -27,5 +27,15 @@ services:
       - "8000:8000"
     profiles: ["full"]   # start with: docker compose --profile full up --build
 
+  worker:
+    build: ./backend
+    command: ["uv", "run", "--no-dev", "python", "-m", "app.notifications.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://ordertrack:ordertrack@db:5432/ordertrack
+    profiles: ["full"]   # sends notifications from the outbox table
+
 volumes:
   pgdata:

@@ -16,11 +16,16 @@ log = logging.getLogger(__name__)
 class ErrorCode(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
     UNAUTHORIZED = "UNAUTHORIZED"
+    OTP_INVALID = "OTP_INVALID"
+    INVALID_SIGNATURE = "INVALID_SIGNATURE"
     FORBIDDEN = "FORBIDDEN"
     NOT_FOUND = "NOT_FOUND"
     INVALID_TRANSITION = "INVALID_TRANSITION"
     NOT_ELIGIBLE = "NOT_ELIGIBLE"
+    OUT_OF_STOCK = "OUT_OF_STOCK"
+    IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
     CONCURRENT_UPDATE = "CONCURRENT_UPDATE"
+    OTP_LOCKED = "OTP_LOCKED"
     RATE_LIMITED = "RATE_LIMITED"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
@@ -32,11 +37,16 @@ class ErrorCode(StrEnum):
 HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.VALIDATION_FAILED: 400,
     ErrorCode.UNAUTHORIZED: 401,
+    ErrorCode.OTP_INVALID: 401,
+    ErrorCode.INVALID_SIGNATURE: 401,
     ErrorCode.FORBIDDEN: 403,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.INVALID_TRANSITION: 409,
     ErrorCode.NOT_ELIGIBLE: 409,
+    ErrorCode.OUT_OF_STOCK: 409,
+    ErrorCode.IDEMPOTENCY_CONFLICT: 409,
     ErrorCode.CONCURRENT_UPDATE: 409,
+    ErrorCode.OTP_LOCKED: 423,
     ErrorCode.RATE_LIMITED: 429,
     ErrorCode.INTERNAL_ERROR: 500,
 }
@@ -52,7 +62,7 @@ class ApiError(BaseModel):
 class ApiException(Exception):
     """Raise from services for expected business errors, e.g.
 
-    raise ApiException(ErrorCode.INVALID_TRANSITION, "Cannot move order from PLACED to DELIVERED")
+    raise ApiException(ErrorCode.NOT_ELIGIBLE, "Return window for Cotton shirt closed on 2 Dec")
     """
 
     def __init__(self, code: ErrorCode, message: str):

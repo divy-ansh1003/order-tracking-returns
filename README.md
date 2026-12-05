@@ -1,13 +1,21 @@
 # Order Tracking & Returns MVP
 
-A portfolio MVP where shoppers track an order and request a return **without logging in** (order number + phone), see a **calculated refund** before confirming, and follow one timeline from placement to refund. Sellers get an admin panel to move orders forward and decide on returns.
+A portfolio MVP of the post-purchase side of a single-brand online store, modelled on how Amazon, Myntra and Nykaa work:
+
+- Customers sign in with a **phone OTP** and see every order, split into **shipments** with courier tracking timelines.
+- A (simulated) **courier sends signed webhook events**: picked up, in transit, out for delivery, delivered, failed attempts and return to origin.
+- Customers **return or exchange** items within 7 days of delivery, see the **calculated refund** first, and choose **original payment or store credit**.
+- Return pickups travel as **reverse shipments**; refunds go through a (simulated) **payment gateway** with safe retries.
+- Every status change sends a **notification** through an outbox and a background worker.
+- An admin panel creates test orders, packs shipments, simulates courier events, receives returns and retries failed refunds.
 
 | Doc | What it covers |
 | --- | --- |
 | Discovery notes | Pain points and problem statement |
-| PRD | User stories (CT, CR, AD), business rules, refund formula, status flows |
-| HLD | Architecture, modules, data model, API design, key flows |
-| Backlog & Sprint 1 | Prioritised backlog (B-01 … B-32) and the Sprint 1 plan |
+| Design v2 | The realistic redesign: decisions, scope, state machines, data model, plan |
+| PRD | User stories (CU, PU, CR, AD), business rules, refund formula, status flows |
+| HLD | Architecture, modules, full SQL schema, API design, key flows, security |
+| Backlog & Sprint 1 | Prioritised backlog (B-01 … B-34) and the Sprint 1 plan |
 
 ## Tech stack
 
@@ -24,17 +32,22 @@ backend/
     core/          settings (config.py), error format (errors.py), clock
     db/            engine, session, Base for models
     api/v1/        routers (ping + health so far)
-    auth/          admin login, JWT, guest token
-    orders/        lookup, detail, status changes   (OrderStatus state machine)
-    returns/       eligibility, requests, queue     (ReturnStatus state machine)
+    auth/          phone OTP login, customer and admin JWTs
+    customers/     customer profile, store credit
+    catalog/       products, variants, stock
+    orders/        orders, cancellation, status rollup     (OrderStatus)
+    shipping/      shipments, courier webhook, simulator   (ShipmentStatus)
+    returns/       returns and exchanges, eligibility      (ReturnStatus)
     refund/        refund calculator (pure functions, no DB)
+    payments/      refunds, fake payment gateway, retries  (RefundStatus)
+    notifications/ outbox, templates, worker.py
     audit/         status history
   alembic/         database migrations (first one comes in B-03)
   tests/           pytest tests
 frontend/
   src/api/         fetch wrapper with the ApiError type
-  src/pages/       Track, Order detail, Admin login
-docker-compose.yml          Postgres (and optionally the backend)
+  src/pages/       Login, Your orders, Order detail, Track a parcel, Admin login
+docker-compose.yml          Postgres (and optionally the backend and worker)
 .github/workflows/ci.yml    Lint + test on every push
 ```
 
@@ -52,7 +65,11 @@ uv sync                      # creates .venv and installs everything
 uv run alembic upgrade head  # applies migrations (none yet until B-03)
 uv run fastapi dev app/main.py
 
-# 3. Start the frontend (http://localhost:5173), in another terminal
+# 3. Optional: start the notification worker, in another terminal
+cd backend
+uv run python -m app.notifications.worker
+
+# 4. Start the frontend (http://localhost:5173), in another terminal
 cd frontend
 npm install
 npm run dev
@@ -66,7 +83,7 @@ Useful URLs:
 - Health (checks the database): http://localhost:8000/api/v1/health
 - Ping: http://localhost:8000/api/v1/ping
 
-To run Postgres **and** the backend in Docker: `docker compose --profile full up --build`.
+To run Postgres, the backend **and** the worker in Docker: `docker compose --profile full up --build`.
 
 No uv? Use plain pip: `python -m venv .venv && source .venv/bin/activate && pip install fastapi "uvicorn[standard]" pydantic-settings sqlalchemy "psycopg[binary]" alembic pytest httpx2 ruff "testcontainers[postgres]"`.
 
@@ -90,6 +107,11 @@ Copy `backend/.env.example` to `backend/.env` to override defaults.
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql+psycopg://ordertrack:ordertrack@localhost:5432/ordertrack` | Database connection |
 | `CORS_ALLOWED_ORIGINS` | `["http://localhost:5173"]` | Frontend origins allowed to call the API (JSON list) |
+| `DEMO_MODE` | `false` | Return the OTP from the API and show it on the login screen (no real SMS) |
+| `JWT_SECRET` | a dev-only value | Signs customer and admin tokens; set a long random value when deployed |
+| `COURIER_WEBHOOK_SECRET` | a dev-only value | Checks the HMAC signature on courier events |
+| `CUSTOMER_TOKEN_HOURS` / `ADMIN_TOKEN_HOURS` | `24` / `8` | Token lifetimes |
+| `MAX_DELIVERY_ATTEMPTS` / `REFUND_MAX_RETRIES` | `3` / `3` | Failed deliveries before return to origin; gateway retries |
 | `PORT` (Docker only) | `8000` | Backend port |
 | `VITE_API_BASE_URL` (frontend) | `/api/v1` via the dev proxy | Backend URL for a deployed frontend build |
 
@@ -105,4 +127,4 @@ uv run alembic upgrade head
 
 ## What's next (Sprint 1)
 
-B-02 CI is already in place; next are B-03 schema migration, B-04 seed data, B-05 order state machine, B-07 guest lookup, B-08 rate limiting and B-09 order detail. TODO comments in the code point at the backlog IDs.
+B-01 (scaffold) and B-02 (CI) are done. Next is B-03: SQLAlchemy models and the first Alembic migration for the 18 tables in the HLD. Sprint 2 then adds seed data, OTP login, order APIs, shipments and the courier webhook. The four state machines (`*/status.py`) already hold the allowed moves from Design v2, with tests. TODO comments in the code point at the backlog IDs.

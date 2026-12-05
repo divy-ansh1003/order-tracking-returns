@@ -1,1 +1,1 @@
-"""Return eligibility, return requests, cancel, admin return queue (B-10, B-12..B-14, B-20)."""
+"""Return options, returns and exchanges, eligibility, cancel, admin receive (B-13 to B-16)."""

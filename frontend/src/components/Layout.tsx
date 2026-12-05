@@ -10,8 +10,11 @@ export function Layout() {
             Order Tracking &amp; Returns
           </Link>
           <nav className="flex items-center gap-4 text-sm">
-            <Link to="/" className="text-slate-600 hover:text-slate-900">
-              Track order
+            <Link to="/orders" className="text-slate-600 hover:text-slate-900">
+              Your orders
+            </Link>
+            <Link to="/track" className="text-slate-600 hover:text-slate-900">
+              Track a parcel
             </Link>
             <Link to="/admin/login" className="text-slate-600 hover:text-slate-900">
               Admin
