@@ -30,7 +30,7 @@ class Shipment(Base):
     __table_args__ = (
         one_of("purpose", ShipmentPurpose, "ck_shipment_purpose"),
         one_of("status", ShipmentStatus, "ck_shipment_status"),
-        CheckConstraint("attempts BETWEEN 0 AND 3", name="ck_shipment_attempts"),
+        CheckConstraint("attempts >= 0", name="ck_shipment_attempts"),  # limit is a setting
         CheckConstraint("(purpose = 'ORDER') = (return_id IS NULL)", name="ck_shipment_return"),
     )
 

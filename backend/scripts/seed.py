@@ -15,10 +15,9 @@ from DEMO_ADMIN_PASSWORD in backend/.env, or a random one that this script print
 import argparse
 import secrets
 from datetime import datetime, timedelta
-from fractions import Fraction
 
 import bcrypt
-from sqlalchemy import select, text
+from sqlalchemy import make_url, select, text
 from sqlalchemy.orm import Session
 
 import app.db.models  # noqa: F401  (registers every table)
@@ -30,9 +29,9 @@ from app.core.clock import utc_now
 from app.core.config import get_settings
 from app.customers.models import Customer
 from app.db.session import Base, SessionLocal
-from app.orders.models import CustomerOrder, OrderItem, Payment, PaymentMethod, PaymentStatus
+from app.orders.models import CustomerOrder, OrderItem, PaymentMethod
+from app.orders.service import create_order
 from app.orders.status import OrderStatus
-from app.refund.calculator import round_half_up
 from app.shipping.models import Shipment, ShipmentItem, TrackingEvent
 from app.shipping.status import ShipmentPurpose, ShipmentStatus
 
@@ -83,50 +82,8 @@ def add_order(
     discount: int = 0,
     shipping: int = 0,
 ) -> CustomerOrder:
-    subtotal = sum(variant.price_paise * qty for variant, qty in lines)
-    tax = round_half_up(Fraction(get_settings().tax_rate_percent, 100) * (subtotal - discount))
-    total = subtotal - discount + tax + shipping
-    order = CustomerOrder(
-        order_number=number,
-        customer=customer,
-        status=OrderStatus.CONFIRMED,
-        payment_method=method,
-        subtotal_paise=subtotal,
-        discount_paise=discount,
-        tax_paise=tax,
-        shipping_paise=shipping,
-        total_paise=total,
-        shipping_address={
-            "name": customer.name,
-            "line1": "Flat 12, Lake View Apartments",
-            "city": "Pune",
-            "pincode": "411001",
-        },
-        placed_at=placed_at,
-    )
-    for variant, qty in lines:
-        order.items.append(
-            OrderItem(variant=variant, quantity=qty, unit_price_paise=variant.price_paise)
-        )
-    paid = method is not PaymentMethod.COD
-    order.payment = Payment(
-        method=method,
-        amount_paise=total,
-        gateway_ref=f"pay_sim_{number[-5:]}" if paid else None,
-        status=PaymentStatus.PAID if paid else PaymentStatus.COD_PENDING,
-    )
-    db.add(order)
-    db.flush()
-    record(
-        db,
-        EntityType.ORDER,
-        order.id,
-        None,
-        OrderStatus.CONFIRMED,
-        ActorType.SYSTEM,
-        note="Order placed",
-    )
-    return order
+    """Same code path as a real order (orders.service.create_order), with a fixed number."""
+    return create_order(db, customer, method, lines, placed_at, discount, shipping, number)
 
 
 def add_shipment(
@@ -291,11 +248,21 @@ def seed(db: Session, password: str) -> None:
     o4.status = OrderStatus.DELIVERED
 
 
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}
+
+
+def safe_to_reset(database_url: str) -> bool:
+    """--reset deletes everything, so only allow it on a local database or in demo mode."""
+    return make_url(database_url).host in LOCAL_HOSTS or get_settings().demo_mode
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Load demo data")
     parser.add_argument("--reset", action="store_true", help="empty every table first")
     args = parser.parse_args()
 
+    if args.reset and not safe_to_reset(get_settings().database_url):
+        raise SystemExit("Refusing --reset: DATABASE_URL is not local and DEMO_MODE is off.")
     with SessionLocal() as db:
         if args.reset:
             reset(db)
