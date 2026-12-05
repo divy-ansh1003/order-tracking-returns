@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.orders.models import PaymentMethod
+from app.returns.schemas import ReturnSummaryOut
 from app.shipping.schemas import ShipmentOut
 
 
@@ -41,7 +42,8 @@ class OrderDetailOut(BaseModel):
     payment_method: str
     totals: TotalsOut
     items: list[OrderItemOut]
-    shipments: list[ShipmentOut]
+    shipments: list[ShipmentOut]  # delivery parcels; return pickups are on each return
+    returns: list[ReturnSummaryOut]
 
 
 class AdminOrderDetailOut(OrderDetailOut):

@@ -3,6 +3,7 @@
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +20,9 @@ from app.orders.status import OrderStatus
 from app.shipping.models import Shipment, ShipmentItem, TrackingEvent
 from app.shipping.schemas import CourierEventIn, EventOut, ShipmentOut
 from app.shipping.status import ShipmentPurpose, ShipmentStatus
+
+if TYPE_CHECKING:
+    from app.returns.models import ReturnRequest
 
 S = ShipmentStatus
 
@@ -87,6 +91,39 @@ def pack_shipment(
     return shipment
 
 
+def create_pickup(
+    db: Session,
+    order: CustomerOrder,
+    ret: "ReturnRequest",
+    lines: list[tuple[int, int]],
+    now: datetime,
+) -> Shipment:
+    """A reverse shipment: the courier collects returned items from the customer."""
+    shipment = Shipment(
+        awb=new_awb(db),
+        order=order,
+        return_request=ret,
+        purpose=ShipmentPurpose.RETURN_PICKUP,
+        status=S.CREATED,
+        promised_date=(now + timedelta(days=1)).date(),
+        created_at=now,
+    )
+    for item_id, quantity in lines:
+        shipment.items.append(ShipmentItem(order_item_id=item_id, quantity=quantity))
+    db.add(shipment)
+    db.flush()
+    record(
+        db,
+        EntityType.SHIPMENT,
+        shipment.id,
+        None,
+        S.CREATED,
+        ActorType.SYSTEM,
+        note="Pickup booked",
+    )
+    return shipment
+
+
 def packed_quantities(order: CustomerOrder) -> dict[int, int]:
     """How much of each order item is already in a delivery shipment."""
     packed: dict[int, int] = {}
@@ -142,6 +179,10 @@ def apply_event(db: Session, event: CourierEventIn) -> EventResult:
         db.rollback()
         shipment = db.scalar(select(Shipment).where(Shipment.awb == event.awb))
         return EventResult(applied=False, duplicate=True, status=shipment.status)
+    if applied and shipment.purpose == ShipmentPurpose.RETURN_PICKUP:
+        from app.returns import service as returns
+
+        returns.pay_pending_refunds(db, shipment.return_id)  # gateway call after the commit
     return EventResult(applied=applied, duplicate=False, status=shipment.status)
 
 
@@ -179,7 +220,10 @@ def move_shipment(db: Session, shipment: Shipment, event: CourierEventIn) -> Non
                     "attempts": shipment.attempts,
                 },
             )
-    # Return pickups and replacements are handled by the returns module (Day 3).
+    elif shipment.purpose == ShipmentPurpose.RETURN_PICKUP:
+        from app.returns import service as returns  # imported here: returns imports shipping
+
+        returns.on_pickup_event(db, shipment)
 
 
 # ---- views -----------------------------------------------------------------------------

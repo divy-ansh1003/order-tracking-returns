@@ -114,6 +114,7 @@ Copy `backend/.env.example` to `backend/.env` to override defaults.
 | `DEMO_ADMIN_PASSWORD` | random, printed by the seed | Password of the demo admin |
 | `CUSTOMER_TOKEN_HOURS` / `ADMIN_TOKEN_HOURS` | `24` / `8` | Token lifetimes |
 | `MAX_DELIVERY_ATTEMPTS` / `REFUND_MAX_RETRIES` | `3` / `3` | Failed deliveries before return to origin; gateway retries |
+| `GATEWAY_FAILURE_RATE` | `0.0` | Share of fake-gateway refund calls that fail, to demo retries |
 | `PORT` (Docker only) | `8000` | Backend port |
 | `VITE_API_BASE_URL` (frontend) | `/api/v1` via the dev proxy | Backend URL for a deployed frontend build |
 
@@ -142,4 +143,4 @@ uv run alembic upgrade head
 
 ## What's next
 
-Days 1–2 of the 6-day plan are in: the 18 tables, demo data, the refund calculator, OTP sign-in, the orders API, shipments and the signed courier webhook with its simulator. Next: returns, refunds and the notification worker. See `docs/code-walkthrough.md` for how the code fits together, including a Swagger walkthrough.
+Days 1–3 of the 6-day plan are in: the whole backend for Priya's week, from OTP sign-in and courier tracking to returns, refunds and messages. Next: the React screens (customer and admin). See `docs/code-walkthrough.md` for how the code fits together, with Swagger walkthroughs.
