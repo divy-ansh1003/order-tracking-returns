@@ -11,7 +11,10 @@ from app.auth import router as auth
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.db import models as _all_models  # noqa: F401  (loads all 18 models up front)
+from app.notifications import router as notifications
 from app.orders import router as orders
+from app.payments import router as payments
+from app.returns import router as returns
 from app.shipping import router as shipping
 
 API_PREFIX = "/api/v1"
@@ -40,7 +43,9 @@ def create_app() -> FastAPI:
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(orders.router, prefix=API_PREFIX)
     app.include_router(shipping.router, prefix=API_PREFIX)
-    # Returns, refunds and notifications arrive on Day 3.
+    app.include_router(returns.router, prefix=API_PREFIX)
+    app.include_router(payments.router, prefix=API_PREFIX)
+    app.include_router(notifications.router, prefix=API_PREFIX)
 
     return app
 

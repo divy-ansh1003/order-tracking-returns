@@ -115,3 +115,67 @@ A bug found while testing by hand: the running app never imported all the models
 4. `POST /admin/auth/login` with the admin password the seed printed → Authorize with that token instead.
 5. `POST /admin/shipments/SX100046/simulate` with `{}` → *Out for delivery*; again with `{"code": "DELIVERY_FAILED"}`; then `{}` twice → *Delivered*.
 6. `GET /admin/orders/ORD-10023` → the order is now `DELIVERED`.
+
+## Day 3: returns, refunds and messages
+
+### The journey in code
+
+```
+POST /me/orders/{n}/returns ─▶ returns.service.create_return ─▶ RMA-1001 APPROVED + pickup parcel (RETURN_PICKUP)
+courier: pickup PICKED_UP    ─▶ shipping.move_shipment ─▶ returns.on_pickup_event ─▶ return PICKED_UP
+courier: pickup DELIVERED    ─▶ returns.receive ─▶ payments.start_refund ─▶ REFUND_INITIATED
+   after commit              ─▶ payments.process_refund ─▶ fake gateway ─▶ SUCCESS ─▶ return REFUNDED
+every step                   ─▶ one notification row ─▶ worker sends it ─▶ Priya's Messages
+```
+
+### Eligibility (`app/returns/eligibility.py`)
+
+Per item, not per order: its parcel was delivered; today is within the product's window (7 days) of **that parcel's** delivery, until 23:59 IST; the product is returnable; the quantity isn't already in an active return. A rejected or cancelled return frees its quantity again. Each "no" comes with a reason the customer sees ("Not delivered yet", "Return window closed on 2 Dec", "This item can't be returned").
+
+### Creating a return (`app/returns/service.py`, `create_return`)
+
+One database transaction, in this order:
+
+1. **Lock the order row** (`SELECT … FOR UPDATE`). Two requests for the same order now wait in line, so they can't both take the same shirts.
+2. **Idempotency key** (`app/core/idempotency.py`): if this customer already sent this key, return the saved answer (a double click gets the same RMA). Same key with a different body → 409 `IDEMPOTENCY_CONFLICT`.
+3. Check eligibility and the refund method (COD → store credit only), then calculate the refund.
+4. Save the return as `REQUESTED`, move it to `APPROVED` (eligible returns are approved automatically), book the pickup parcel, queue the "approved" message, save the answer under the key.
+5. **Commit once.** If anything fails before this, *nothing* is saved: no return, no pickup, no message, no saved answer, so retrying just works.
+
+### Refunds (`app/payments/`)
+
+- **Store credit:** paid in the same transaction as receiving the return (a `store_credit_entry` row); balance = sum of entries.
+- **Original payment:** the refund row is created as `INITIATED` with `idempotency_key = refund-return-<id>`, then sent to the gateway **after** the commit. On failure it stays `INITIATED`; the worker retries; after `REFUND_MAX_RETRIES` (3) it becomes `FAILED` and shows in the admin's failed-refunds list, whose **Retry** button tries again with the **same key**.
+- `gateway.py` is a pretend gateway that behaves like a real one: the same key never pays twice. Set `GATEWAY_FAILURE_RATE=0.5` in `backend/.env` to watch retries happen.
+
+### The worker (`app/notifications/worker.py`)
+
+Every 2 seconds: takes `PENDING` notifications with `FOR UPDATE SKIP LOCKED` (two workers never send the same message), "sends" each by logging the SMS text, marks it `SENT`; then retries unconfirmed refunds. A crash in one loop is logged and the next loop carries on.
+
+### Two bugs the tests caught today
+
+| Bug | Fix |
+| --- | --- |
+| After cancelling, the answer still showed the deleted pickup parcel | Reload the return after the commit (`db.refresh`) |
+| Rejecting a parcel that was only *picked up* broke the state machine (it must arrive before it's inspected) | Reject moves it to `RECEIVED` first, then `REJECTED` |
+
+### Tests added today (`tests/test_returns.py`, `tests/test_worker.py`)
+
+| Test | Proves |
+| --- | --- |
+| `test_priyas_return…1012_back_on_upi` | The whole journey: quote ₹1,012 → RMA-1001 → pickup → warehouse → refund `SUCCESS`, 1 gateway call, 4 messages in order |
+| `test_double_submit_with_the_same_key…` | **Failure point 1:** a double click creates one return |
+| `test_two_returns_at_the_same_moment…` | Two parallel requests for the same shirts: one 201, one 409 |
+| `test_a_crash_halfway_saves_nothing` | **Failure point 2:** pickup booking crashes → 500, and no return, message or saved answer exists; the retry succeeds |
+| `test_quote_matches_the_prd_worked_example` | **Failure point 3:** ₹1,012 and ₹1,087 through the API |
+| `test_a_failing_gateway…never_pays_twice` | Gateway down → 3 tries → `FAILED` → admin retry → paid exactly once |
+| Others | Window closed / not returnable / not delivered reasons; COD → store credit only; store credit paid at once; cancel before pickup frees the item; cancel after pickup refused; admin reject; another customer's return is 404; the worker sends each message once |
+
+### Try it in Swagger (after Day 2's steps)
+
+1. As Priya: `GET /me/orders/ORD-10023/return-options` → the shirt shows `returnable_quantity: 2`.
+2. `POST /me/orders/ORD-10023/returns/quote` with `{"reason": "SIZE_ISSUE", "items": [{"order_item_id": 1, "quantity": 1}]}` → `total_paise: 101200`.
+3. `POST /me/orders/ORD-10023/returns` with the same items plus `"refund_method": "ORIGINAL"`, and any text in the `idempotency-key` box → `RMA-1001`, `APPROVED`, and a `pickup.awb` → copy it.
+4. As admin: `POST /admin/shipments/<pickup awb>/simulate` with `{}` four times.
+5. As Priya: `GET /me/returns/RMA-1001` → `REFUNDED`, with the full timeline.
+6. Start the worker in a second terminal (`uv run python -m app.notifications.worker`), then `GET /me/notifications` → every message, newest first.

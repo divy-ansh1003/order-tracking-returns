@@ -40,6 +40,8 @@ class Settings(BaseSettings):
 
     # Refunds and notifications
     refund_max_retries: int = 3
+    # Share of fake-gateway refund calls that fail (0.0 = never, 0.3 = 30%), to demo retries.
+    gateway_failure_rate: float = 0.0
     outbox_poll_seconds: int = 2
 
     # Business rules from the PRD (config, not hard-coded)

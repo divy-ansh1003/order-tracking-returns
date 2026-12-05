@@ -23,7 +23,9 @@ from app.orders.schemas import (
 )
 from app.orders.status import OrderStatus
 from app.refund.calculator import round_half_up
+from app.returns.schemas import ReturnSummaryOut
 from app.shipping.service import packed_quantities, shipment_out
+from app.shipping.status import ShipmentPurpose
 
 DEFAULT_ADDRESS = {"line1": "Flat 12, Lake View Apartments", "city": "Pune", "pincode": "411001"}
 
@@ -119,9 +121,11 @@ def customer_orders(db: Session, customer_id: int) -> list[OrderSummaryOut]:
     return [summary(order) for order in orders]
 
 
-def customer_order(db: Session, customer_id: int, order_number: str) -> CustomerOrder:
+def customer_order(
+    db: Session, customer_id: int, order_number: str, lock: bool = False
+) -> CustomerOrder:
     """Another customer's order looks exactly like a missing one, so numbers can't be probed."""
-    order = find_order(db, order_number)
+    order = find_order(db, order_number, lock)
     if order.customer_id != customer_id:
         raise ApiException(ErrorCode.NOT_FOUND, f"No order {order_number}")
     return order
@@ -175,7 +179,17 @@ def detail(order: CustomerOrder) -> OrderDetailOut:
             )
             for item in order.items
         ],
-        shipments=[shipment_out(s) for s in order.shipments],
+        shipments=[shipment_out(s) for s in order.shipments if s.purpose == ShipmentPurpose.ORDER],
+        returns=[
+            ReturnSummaryOut(
+                rma_number=r.rma_number,
+                order_number=order.order_number,
+                status=r.status,
+                estimated_refund_paise=r.estimated_refund_paise,
+                created_at=r.created_at,
+            )
+            for r in order.returns
+        ],
     )
 
 
