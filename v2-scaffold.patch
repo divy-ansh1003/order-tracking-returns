@@ -1,0 +1,939 @@
+diff --git a/README.md b/README.md
+index ff271f5..416c9bf 100644
+--- a/README.md
++++ b/README.md
+@@ -1,13 +1,21 @@
+ # Order Tracking & Returns MVP
+ 
+-A portfolio MVP where shoppers track an order and request a return **without logging in** (order number + phone), see a **calculated refund** before confirming, and follow one timeline from placement to refund. Sellers get an admin panel to move orders forward and decide on returns.
++A portfolio MVP of the post-purchase side of a single-brand online store, modelled on how Amazon, Myntra and Nykaa work:
++
++- Customers sign in with a **phone OTP** and see every order, split into **shipments** with courier tracking timelines.
++- A (simulated) **courier sends signed webhook events**: picked up, in transit, out for delivery, delivered, failed attempts and return to origin.
++- Customers **return or exchange** items within 7 days of delivery, see the **calculated refund** first, and choose **original payment or store credit**.
++- Return pickups travel as **reverse shipments**; refunds go through a (simulated) **payment gateway** with safe retries.
++- Every status change sends a **notification** through an outbox and a background worker.
++- An admin panel creates test orders, packs shipments, simulates courier events, receives returns and retries failed refunds.
+ 
+ | Doc | What it covers |
+ | --- | --- |
+ | Discovery notes | Pain points and problem statement |
+-| PRD | User stories (CT, CR, AD), business rules, refund formula, status flows |
+-| HLD | Architecture, modules, data model, API design, key flows |
+-| Backlog & Sprint 1 | Prioritised backlog (B-01 … B-32) and the Sprint 1 plan |
++| Design v2 | The realistic redesign: decisions, scope, state machines, data model, plan |
++| PRD | User stories (CU, PU, CR, AD), business rules, refund formula, status flows |
++| HLD | Architecture, modules, full SQL schema, API design, key flows, security |
++| Backlog & Sprint 1 | Prioritised backlog (B-01 … B-34) and the Sprint 1 plan |
+ 
+ ## Tech stack
+ 
+@@ -24,17 +32,22 @@ backend/
+     core/          settings (config.py), error format (errors.py), clock
+     db/            engine, session, Base for models
+     api/v1/        routers (ping + health so far)
+-    auth/          admin login, JWT, guest token
+-    orders/        lookup, detail, status changes   (OrderStatus state machine)
+-    returns/       eligibility, requests, queue     (ReturnStatus state machine)
++    auth/          phone OTP login, customer and admin JWTs
++    customers/     customer profile, store credit
++    catalog/       products, variants, stock
++    orders/        orders, cancellation, status rollup     (OrderStatus)
++    shipping/      shipments, courier webhook, simulator   (ShipmentStatus)
++    returns/       returns and exchanges, eligibility      (ReturnStatus)
+     refund/        refund calculator (pure functions, no DB)
++    payments/      refunds, fake payment gateway, retries  (RefundStatus)
++    notifications/ outbox, templates, worker.py
+     audit/         status history
+   alembic/         database migrations (first one comes in B-03)
+   tests/           pytest tests
+ frontend/
+   src/api/         fetch wrapper with the ApiError type
+-  src/pages/       Track, Order detail, Admin login
+-docker-compose.yml          Postgres (and optionally the backend)
++  src/pages/       Login, Your orders, Order detail, Track a parcel, Admin login
++docker-compose.yml          Postgres (and optionally the backend and worker)
+ .github/workflows/ci.yml    Lint + test on every push
+ ```
+ 
+@@ -52,7 +65,11 @@ uv sync                      # creates .venv and installs everything
+ uv run alembic upgrade head  # applies migrations (none yet until B-03)
+ uv run fastapi dev app/main.py
+ 
+-# 3. Start the frontend (http://localhost:5173), in another terminal
++# 3. Optional: start the notification worker, in another terminal
++cd backend
++uv run python -m app.notifications.worker
++
++# 4. Start the frontend (http://localhost:5173), in another terminal
+ cd frontend
+ npm install
+ npm run dev
+@@ -66,7 +83,7 @@ Useful URLs:
+ - Health (checks the database): http://localhost:8000/api/v1/health
+ - Ping: http://localhost:8000/api/v1/ping
+ 
+-To run Postgres **and** the backend in Docker: `docker compose --profile full up --build`.
++To run Postgres, the backend **and** the worker in Docker: `docker compose --profile full up --build`.
+ 
+ No uv? Use plain pip: `python -m venv .venv && source .venv/bin/activate && pip install fastapi "uvicorn[standard]" pydantic-settings sqlalchemy "psycopg[binary]" alembic pytest httpx2 ruff "testcontainers[postgres]"`.
+ 
+@@ -90,6 +107,11 @@ Copy `backend/.env.example` to `backend/.env` to override defaults.
+ | --- | --- | --- |
+ | `DATABASE_URL` | `postgresql+psycopg://ordertrack:ordertrack@localhost:5432/ordertrack` | Database connection |
+ | `CORS_ALLOWED_ORIGINS` | `["http://localhost:5173"]` | Frontend origins allowed to call the API (JSON list) |
++| `DEMO_MODE` | `false` | Return the OTP from the API and show it on the login screen (no real SMS) |
++| `JWT_SECRET` | a dev-only value | Signs customer and admin tokens; set a long random value when deployed |
++| `COURIER_WEBHOOK_SECRET` | a dev-only value | Checks the HMAC signature on courier events |
++| `CUSTOMER_TOKEN_HOURS` / `ADMIN_TOKEN_HOURS` | `24` / `8` | Token lifetimes |
++| `MAX_DELIVERY_ATTEMPTS` / `REFUND_MAX_RETRIES` | `3` / `3` | Failed deliveries before return to origin; gateway retries |
+ | `PORT` (Docker only) | `8000` | Backend port |
+ | `VITE_API_BASE_URL` (frontend) | `/api/v1` via the dev proxy | Backend URL for a deployed frontend build |
+ 
+@@ -105,4 +127,4 @@ uv run alembic upgrade head
+ 
+ ## What's next (Sprint 1)
+ 
+-B-02 CI is already in place; next are B-03 schema migration, B-04 seed data, B-05 order state machine, B-07 guest lookup, B-08 rate limiting and B-09 order detail. TODO comments in the code point at the backlog IDs.
++B-01 (scaffold) and B-02 (CI) are done. Next is B-03: SQLAlchemy models and the first Alembic migration for the 18 tables in the HLD. Sprint 2 then adds seed data, OTP login, order APIs, shipments and the courier webhook. The four state machines (`*/status.py`) already hold the allowed moves from Design v2, with tests. TODO comments in the code point at the backlog IDs.
+diff --git a/backend/.env.example b/backend/.env.example
+index 1dcc0e8..3593798 100644
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -2,3 +2,20 @@
+ DATABASE_URL=postgresql+psycopg://ordertrack:ordertrack@localhost:5432/ordertrack
+ # A JSON list
+ CORS_ALLOWED_ORIGINS=["http://localhost:5173"]
++
++# Shows the OTP on the login screen (no real SMS). Keep false with real customers.
++DEMO_MODE=true
++
++# Secrets: use long random values outside local development,
++# e.g. python -c "import secrets; print(secrets.token_urlsafe(48))"
++JWT_SECRET=dev-only-secret-change-me-to-32-plus-random-bytes
++COURIER_WEBHOOK_SECRET=dev-only-courier-secret
++
++# Optional overrides (defaults shown)
++# CUSTOMER_TOKEN_HOURS=24
++# ADMIN_TOKEN_HOURS=8
++# OTP_TTL_MINUTES=5
++# OTP_MAX_ATTEMPTS=5
++# MAX_DELIVERY_ATTEMPTS=3
++# REFUND_MAX_RETRIES=3
++# OUTBOX_POLL_SECONDS=2
+diff --git a/backend/app/audit/__init__.py b/backend/app/audit/__init__.py
+index d0aeccc..ac16497 100644
+--- a/backend/app/audit/__init__.py
++++ b/backend/app/audit/__init__.py
+@@ -1 +1 @@
+-"""Append-only status history for orders and returns (B-15, B-22)."""
++"""Append-only status history for orders, shipments, returns and refunds."""
+diff --git a/backend/app/auth/__init__.py b/backend/app/auth/__init__.py
+index 13b9517..316dcff 100644
+--- a/backend/app/auth/__init__.py
++++ b/backend/app/auth/__init__.py
+@@ -1 +1 @@
+-"""Admin login, JWT issue and validation, guest order token (B-07, B-17)."""
++"""Phone OTP login, customer and admin JWTs (B-05, B-22)."""
+diff --git a/backend/app/catalog/__init__.py b/backend/app/catalog/__init__.py
+new file mode 100644
+index 0000000..20933ae
+--- /dev/null
++++ b/backend/app/catalog/__init__.py
+@@ -0,0 +1 @@
++"""Products, variants and stock reservation for exchanges (B-03, B-14)."""
+diff --git a/backend/app/core/config.py b/backend/app/core/config.py
+index e171d18..ee59c53 100644
+--- a/backend/app/core/config.py
++++ b/backend/app/core/config.py
+@@ -12,6 +12,30 @@ class Settings(BaseSettings):
+     database_url: str = "postgresql+psycopg://ordertrack:ordertrack@localhost:5432/ordertrack"
+     cors_allowed_origins: list[str] = ["http://localhost:5173"]
+ 
++    # Demo mode: the OTP is returned by the API and shown on the login screen,
++    # because there is no real SMS provider. Never turn this on with real customers.
++    demo_mode: bool = False
++
++    # Tokens (HLD "Token design"). Set a long random JWT_SECRET outside local dev.
++    jwt_secret: str = "dev-only-secret-change-me-to-32-plus-random-bytes"
++    customer_token_hours: int = 24
++    admin_token_hours: int = 8
++
++    # Phone OTP login
++    otp_ttl_minutes: int = 5
++    otp_max_attempts: int = 5
++    otp_max_requests: int = 3  # per phone ...
++    otp_request_window_minutes: int = 10  # ... in this many minutes
++
++    # Courier webhook (HMAC-SHA256 over the raw body)
++    courier_webhook_secret: str = "dev-only-courier-secret"
++    courier_event_max_age_minutes: int = 5
++    max_delivery_attempts: int = 3
++
++    # Refunds and notifications
++    refund_max_retries: int = 3
++    outbox_poll_seconds: int = 2
++
+     # Business rules from the PRD (config, not hard-coded)
+     return_window_days: int = 7
+     return_zone: str = "Asia/Kolkata"
+diff --git a/backend/app/core/errors.py b/backend/app/core/errors.py
+index 8eb2e75..1da02c1 100644
+--- a/backend/app/core/errors.py
++++ b/backend/app/core/errors.py
+@@ -16,11 +16,16 @@ log = logging.getLogger(__name__)
+ class ErrorCode(StrEnum):
+     VALIDATION_FAILED = "VALIDATION_FAILED"
+     UNAUTHORIZED = "UNAUTHORIZED"
++    OTP_INVALID = "OTP_INVALID"
++    INVALID_SIGNATURE = "INVALID_SIGNATURE"
+     FORBIDDEN = "FORBIDDEN"
+     NOT_FOUND = "NOT_FOUND"
+     INVALID_TRANSITION = "INVALID_TRANSITION"
+     NOT_ELIGIBLE = "NOT_ELIGIBLE"
++    OUT_OF_STOCK = "OUT_OF_STOCK"
++    IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
+     CONCURRENT_UPDATE = "CONCURRENT_UPDATE"
++    OTP_LOCKED = "OTP_LOCKED"
+     RATE_LIMITED = "RATE_LIMITED"
+     INTERNAL_ERROR = "INTERNAL_ERROR"
+ 
+@@ -32,11 +37,16 @@ class ErrorCode(StrEnum):
+ HTTP_STATUS: dict[ErrorCode, int] = {
+     ErrorCode.VALIDATION_FAILED: 400,
+     ErrorCode.UNAUTHORIZED: 401,
++    ErrorCode.OTP_INVALID: 401,
++    ErrorCode.INVALID_SIGNATURE: 401,
+     ErrorCode.FORBIDDEN: 403,
+     ErrorCode.NOT_FOUND: 404,
+     ErrorCode.INVALID_TRANSITION: 409,
+     ErrorCode.NOT_ELIGIBLE: 409,
++    ErrorCode.OUT_OF_STOCK: 409,
++    ErrorCode.IDEMPOTENCY_CONFLICT: 409,
+     ErrorCode.CONCURRENT_UPDATE: 409,
++    ErrorCode.OTP_LOCKED: 423,
+     ErrorCode.RATE_LIMITED: 429,
+     ErrorCode.INTERNAL_ERROR: 500,
+ }
+@@ -52,7 +62,7 @@ class ApiError(BaseModel):
+ class ApiException(Exception):
+     """Raise from services for expected business errors, e.g.
+ 
+-    raise ApiException(ErrorCode.INVALID_TRANSITION, "Cannot move order from PLACED to DELIVERED")
++    raise ApiException(ErrorCode.NOT_ELIGIBLE, "Return window for Cotton shirt closed on 2 Dec")
+     """
+ 
+     def __init__(self, code: ErrorCode, message: str):
+diff --git a/backend/app/customers/__init__.py b/backend/app/customers/__init__.py
+new file mode 100644
+index 0000000..254db6c
+--- /dev/null
++++ b/backend/app/customers/__init__.py
+@@ -0,0 +1 @@
++"""Customer profile and the store credit ledger (B-05, B-17)."""
+diff --git a/backend/app/notifications/__init__.py b/backend/app/notifications/__init__.py
+new file mode 100644
+index 0000000..d8e5414
+--- /dev/null
++++ b/backend/app/notifications/__init__.py
+@@ -0,0 +1 @@
++"""Notifications outbox, message templates, the worker and the customer inbox (B-20, B-21)."""
+diff --git a/backend/app/notifications/worker.py b/backend/app/notifications/worker.py
+new file mode 100644
+index 0000000..3b589d5
+--- /dev/null
++++ b/backend/app/notifications/worker.py
+@@ -0,0 +1,36 @@
++"""Notification worker: a separate process that sends outbox messages.
++
++Run it with:  python -m app.notifications.worker   (or the `worker` service in Docker Compose)
++
++For now it only proves the process runs. B-20 replaces send_pending() with the real loop:
++pick PENDING notification rows with SELECT ... FOR UPDATE SKIP LOCKED, "send" each one
++(log the SMS or email text), and mark it SENT or FAILED.
++"""
++
++import logging
++import time
++
++from app.core.config import get_settings
++
++log = logging.getLogger("app.notifications.worker")
++
++
++def send_pending() -> int:
++    """Send every PENDING notification once. Returns how many were sent."""
++    # TODO (B-20): read the outbox table and send.
++    return 0
++
++
++def main() -> None:
++    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
++    interval = get_settings().outbox_poll_seconds
++    log.info("Notification worker started, polling every %s s", interval)
++    while True:
++        sent = send_pending()
++        if sent:
++            log.info("Sent %s notifications", sent)
++        time.sleep(interval)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/backend/app/orders/__init__.py b/backend/app/orders/__init__.py
+index 68d95c0..e2e822a 100644
+--- a/backend/app/orders/__init__.py
++++ b/backend/app/orders/__init__.py
+@@ -1,4 +1,4 @@
+-"""Guest lookup, order detail, admin order list and status changes.
++"""Orders, items, payments, cancellation, status rollup from shipments, admin test orders.
+ 
+-Backlog: B-05, B-07, B-09, B-18, B-19.
++Backlog: B-04, B-06, B-09, B-18.
+ """
+diff --git a/backend/app/orders/status.py b/backend/app/orders/status.py
+index eb25a8c..27facbc 100644
+--- a/backend/app/orders/status.py
++++ b/backend/app/orders/status.py
+@@ -1,20 +1,18 @@
+-"""Order lifecycle. See the PRD "Status flows" diagram.
++"""Order status. See "State machines" in Design v2 and "Order status rollup" in the HLD.
+ 
+-TODO (B-05): fill in ALLOWED_NEXT and add unit tests:
+-    PLACED -> CONFIRMED | CANCELLED
+-    CONFIRMED -> SHIPPED | CANCELLED
+-    SHIPPED -> OUT_FOR_DELIVERY
+-    OUT_FOR_DELIVERY -> DELIVERED
++The order status is never set by hand: orders.rollup (B-09) works it out from the
++order's forward shipments after every shipment change. ALLOWED_NEXT lists the moves
++that rollup (and cancellation) may make.
+ """
+ 
+ from enum import StrEnum
+ 
+ 
+ class OrderStatus(StrEnum):
+-    PLACED = "PLACED"
+     CONFIRMED = "CONFIRMED"
++    PARTIALLY_SHIPPED = "PARTIALLY_SHIPPED"
+     SHIPPED = "SHIPPED"
+-    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
++    PARTIALLY_DELIVERED = "PARTIALLY_DELIVERED"
+     DELIVERED = "DELIVERED"
+     CANCELLED = "CANCELLED"
+ 
+@@ -26,5 +24,13 @@ class OrderStatus(StrEnum):
+ 
+ 
+ ALLOWED_NEXT: dict[OrderStatus, frozenset[OrderStatus]] = {
+-    # TODO (B-05)
++    OrderStatus.CONFIRMED: frozenset(
++        {OrderStatus.PARTIALLY_SHIPPED, OrderStatus.SHIPPED, OrderStatus.CANCELLED}
++    ),
++    OrderStatus.PARTIALLY_SHIPPED: frozenset(
++        {OrderStatus.SHIPPED, OrderStatus.PARTIALLY_DELIVERED}
++    ),
++    OrderStatus.SHIPPED: frozenset({OrderStatus.PARTIALLY_DELIVERED, OrderStatus.DELIVERED}),
++    OrderStatus.PARTIALLY_DELIVERED: frozenset({OrderStatus.DELIVERED}),
++    # DELIVERED and CANCELLED are final.
+ }
+diff --git a/backend/app/payments/__init__.py b/backend/app/payments/__init__.py
+new file mode 100644
+index 0000000..a63c9fd
+--- /dev/null
++++ b/backend/app/payments/__init__.py
+@@ -0,0 +1 @@
++"""Refund records, the simulated payment gateway, retries and store-credit payouts (B-17)."""
+diff --git a/backend/app/payments/status.py b/backend/app/payments/status.py
+new file mode 100644
+index 0000000..31b3bbc
+--- /dev/null
++++ b/backend/app/payments/status.py
+@@ -0,0 +1,27 @@
++"""Refund status. A FAILED refund goes back to INITIATED when an admin retries it."""
++
++from enum import StrEnum
++
++
++class RefundMethod(StrEnum):
++    ORIGINAL = "ORIGINAL"  # back to the card or UPI used to pay
++    STORE_CREDIT = "STORE_CREDIT"  # the only option for COD orders
++
++
++class RefundStatus(StrEnum):
++    INITIATED = "INITIATED"
++    SUCCESS = "SUCCESS"
++    FAILED = "FAILED"
++
++    def allowed_next(self) -> frozenset["RefundStatus"]:
++        return ALLOWED_NEXT.get(self, frozenset())
++
++    def can_transition_to(self, target: "RefundStatus") -> bool:
++        return target in self.allowed_next()
++
++
++ALLOWED_NEXT: dict[RefundStatus, frozenset[RefundStatus]] = {
++    RefundStatus.INITIATED: frozenset({RefundStatus.SUCCESS, RefundStatus.FAILED}),
++    RefundStatus.FAILED: frozenset({RefundStatus.INITIATED}),
++    # SUCCESS is final.
++}
+diff --git a/backend/app/refund/__init__.py b/backend/app/refund/__init__.py
+index 476dabc..1e4fa80 100644
+--- a/backend/app/refund/__init__.py
++++ b/backend/app/refund/__init__.py
+@@ -1 +1 @@
+-"""RefundCalculator: pure refund breakdown, no database access (B-11, B-21)."""
++"""Refund calculator: pure refund breakdown, no database access (B-12)."""
+diff --git a/backend/app/returns/__init__.py b/backend/app/returns/__init__.py
+index 777e35a..8151a8e 100644
+--- a/backend/app/returns/__init__.py
++++ b/backend/app/returns/__init__.py
+@@ -1 +1 @@
+-"""Return eligibility, return requests, cancel, admin return queue (B-10, B-12..B-14, B-20)."""
++"""Return options, returns and exchanges, eligibility, cancel, admin receive (B-13 to B-16)."""
+diff --git a/backend/app/returns/status.py b/backend/app/returns/status.py
+index 5a49ede..71602cd 100644
+--- a/backend/app/returns/status.py
++++ b/backend/app/returns/status.py
+@@ -1,21 +1,27 @@
+-"""Return lifecycle. See the PRD "Status flows" diagram.
++"""Return and exchange status. See "State machines" in Design v2.
+ 
+-TODO (B-10..B-14): fill in ALLOWED_NEXT:
+-    REQUESTED -> APPROVED | REJECTED | CANCELLED
+-    APPROVED -> PICKED_UP | CANCELLED
+-    PICKED_UP -> RECEIVED
+-    RECEIVED -> REFUNDED | REJECTED
++RETURN:   REQUESTED -> APPROVED -> PICKED_UP -> RECEIVED -> REFUND_INITIATED -> REFUNDED
++EXCHANGE: REQUESTED -> APPROVED -> PICKED_UP -> RECEIVED -> REPLACEMENT_SHIPPED -> COMPLETED
++An exchange whose new size has sold out by RECEIVED becomes a refund (RECEIVED -> REFUND_INITIATED).
+ """
+ 
+ from enum import StrEnum
+ 
+ 
++class ReturnType(StrEnum):
++    RETURN = "RETURN"
++    EXCHANGE = "EXCHANGE"
++
++
+ class ReturnStatus(StrEnum):
+     REQUESTED = "REQUESTED"
+     APPROVED = "APPROVED"
+     PICKED_UP = "PICKED_UP"
+     RECEIVED = "RECEIVED"
++    REFUND_INITIATED = "REFUND_INITIATED"
+     REFUNDED = "REFUNDED"
++    REPLACEMENT_SHIPPED = "REPLACEMENT_SHIPPED"
++    COMPLETED = "COMPLETED"
+     REJECTED = "REJECTED"
+     CANCELLED = "CANCELLED"
+ 
+@@ -27,5 +33,13 @@ class ReturnStatus(StrEnum):
+ 
+ 
+ ALLOWED_NEXT: dict[ReturnStatus, frozenset[ReturnStatus]] = {
+-    # TODO
++    ReturnStatus.REQUESTED: frozenset({ReturnStatus.APPROVED, ReturnStatus.REJECTED}),
++    ReturnStatus.APPROVED: frozenset({ReturnStatus.PICKED_UP, ReturnStatus.CANCELLED}),
++    ReturnStatus.PICKED_UP: frozenset({ReturnStatus.RECEIVED}),
++    ReturnStatus.RECEIVED: frozenset(
++        {ReturnStatus.REFUND_INITIATED, ReturnStatus.REPLACEMENT_SHIPPED, ReturnStatus.REJECTED}
++    ),
++    ReturnStatus.REFUND_INITIATED: frozenset({ReturnStatus.REFUNDED}),
++    ReturnStatus.REPLACEMENT_SHIPPED: frozenset({ReturnStatus.COMPLETED}),
++    # REFUNDED, COMPLETED, REJECTED and CANCELLED are final.
+ }
+diff --git a/backend/app/shipping/__init__.py b/backend/app/shipping/__init__.py
+new file mode 100644
+index 0000000..2931ad4
+--- /dev/null
++++ b/backend/app/shipping/__init__.py
+@@ -0,0 +1,4 @@
++"""Shipments, tracking events, courier webhook, courier simulator, public tracking.
++
++Backlog: B-07, B-08, B-10, B-23, B-24.
++"""
+diff --git a/backend/app/shipping/status.py b/backend/app/shipping/status.py
+new file mode 100644
+index 0000000..0a59ed3
+--- /dev/null
++++ b/backend/app/shipping/status.py
+@@ -0,0 +1,47 @@
++"""Shipment status, shared by deliveries, return pickups and exchange replacements.
++
++CREATED -> PICKED_UP -> IN_TRANSIT -> OUT_FOR_DELIVERY -> DELIVERED
++OUT_FOR_DELIVERY -> DELIVERY_FAILED -> OUT_FOR_DELIVERY (next attempt)
++                                    -> RTO_IN_TRANSIT -> RTO_DELIVERED (after the last attempt)
++The attempt limit (settings.max_delivery_attempts) is checked in the service, not here.
++"""
++
++from enum import StrEnum
++
++
++class ShipmentPurpose(StrEnum):
++    ORDER = "ORDER"
++    RETURN_PICKUP = "RETURN_PICKUP"
++    REPLACEMENT = "REPLACEMENT"
++
++
++class ShipmentStatus(StrEnum):
++    CREATED = "CREATED"
++    PICKED_UP = "PICKED_UP"
++    IN_TRANSIT = "IN_TRANSIT"
++    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
++    DELIVERED = "DELIVERED"
++    DELIVERY_FAILED = "DELIVERY_FAILED"
++    RTO_IN_TRANSIT = "RTO_IN_TRANSIT"
++    RTO_DELIVERED = "RTO_DELIVERED"
++
++    def allowed_next(self) -> frozenset["ShipmentStatus"]:
++        return ALLOWED_NEXT.get(self, frozenset())
++
++    def can_transition_to(self, target: "ShipmentStatus") -> bool:
++        return target in self.allowed_next()
++
++
++ALLOWED_NEXT: dict[ShipmentStatus, frozenset[ShipmentStatus]] = {
++    ShipmentStatus.CREATED: frozenset({ShipmentStatus.PICKED_UP}),
++    ShipmentStatus.PICKED_UP: frozenset({ShipmentStatus.IN_TRANSIT}),
++    ShipmentStatus.IN_TRANSIT: frozenset({ShipmentStatus.OUT_FOR_DELIVERY}),
++    ShipmentStatus.OUT_FOR_DELIVERY: frozenset(
++        {ShipmentStatus.DELIVERED, ShipmentStatus.DELIVERY_FAILED}
++    ),
++    ShipmentStatus.DELIVERY_FAILED: frozenset(
++        {ShipmentStatus.OUT_FOR_DELIVERY, ShipmentStatus.RTO_IN_TRANSIT}
++    ),
++    ShipmentStatus.RTO_IN_TRANSIT: frozenset({ShipmentStatus.RTO_DELIVERED}),
++    # DELIVERED and RTO_DELIVERED are final.
++}
+diff --git a/backend/tests/test_errors.py b/backend/tests/test_errors.py
+index d25c211..b93f005 100644
+--- a/backend/tests/test_errors.py
++++ b/backend/tests/test_errors.py
+@@ -3,7 +3,7 @@
+ import pytest
+ from pydantic import BaseModel, Field
+ 
+-from app.core.errors import ApiException, ErrorCode
++from app.core.errors import HTTP_STATUS, ApiException, ErrorCode
+ 
+ 
+ class QuantityIn(BaseModel):
+@@ -15,7 +15,7 @@ def client_with_test_routes(app, client):
+     @app.get("/api/v1/test/conflict")
+     def conflict():
+         raise ApiException(
+-            ErrorCode.INVALID_TRANSITION, "Cannot move order from PLACED to DELIVERED"
++            ErrorCode.INVALID_TRANSITION, "Cannot move shipment from CREATED to DELIVERED"
+         )
+ 
+     @app.post("/api/v1/test/validate")
+@@ -42,7 +42,7 @@ def test_api_exception_uses_its_code_and_status(client_with_test_routes):
+     response = client_with_test_routes.get("/api/v1/test/conflict")
+ 
+     body = assert_api_error(response, 409, "INVALID_TRANSITION", "/api/v1/test/conflict")
+-    assert body["message"] == "Cannot move order from PLACED to DELIVERED"
++    assert body["message"] == "Cannot move shipment from CREATED to DELIVERED"
+ 
+ 
+ def test_validation_error_names_the_field(client_with_test_routes):
+@@ -65,7 +65,20 @@ def test_unexpected_error_hides_details(client_with_test_routes):
+ 
+ @pytest.mark.parametrize(
+     ("code", "status"),
+-    [(ErrorCode.NOT_ELIGIBLE, 409), (ErrorCode.RATE_LIMITED, 429), (ErrorCode.UNAUTHORIZED, 401)],
++    [
++        (ErrorCode.NOT_ELIGIBLE, 409),
++        (ErrorCode.RATE_LIMITED, 429),
++        (ErrorCode.UNAUTHORIZED, 401),
++        (ErrorCode.OTP_INVALID, 401),
++        (ErrorCode.INVALID_SIGNATURE, 401),
++        (ErrorCode.OTP_LOCKED, 423),
++        (ErrorCode.OUT_OF_STOCK, 409),
++        (ErrorCode.IDEMPOTENCY_CONFLICT, 409),
++    ],
+ )
+ def test_error_code_status_mapping(code, status):
+     assert code.http_status == status
++
++
++def test_every_error_code_has_a_status():
++    assert set(ErrorCode) == set(HTTP_STATUS)
+diff --git a/backend/tests/test_status.py b/backend/tests/test_status.py
+new file mode 100644
+index 0000000..5c77ae5
+--- /dev/null
++++ b/backend/tests/test_status.py
+@@ -0,0 +1,72 @@
++"""The four state machines from Design v2 ("State machines")."""
++
++import pytest
++
++from app.orders.status import OrderStatus
++from app.payments.status import RefundStatus
++from app.returns.status import ReturnStatus
++from app.shipping.status import ShipmentStatus
++
++S = ShipmentStatus
++R = ReturnStatus
++O = OrderStatus  # noqa: E741
++
++
++@pytest.mark.parametrize(
++    ("current", "target"),
++    [
++        (S.CREATED, S.PICKED_UP),
++        (S.PICKED_UP, S.IN_TRANSIT),
++        (S.IN_TRANSIT, S.OUT_FOR_DELIVERY),
++        (S.OUT_FOR_DELIVERY, S.DELIVERED),
++        (S.OUT_FOR_DELIVERY, S.DELIVERY_FAILED),
++        (S.DELIVERY_FAILED, S.OUT_FOR_DELIVERY),
++        (S.DELIVERY_FAILED, S.RTO_IN_TRANSIT),
++        (S.RTO_IN_TRANSIT, S.RTO_DELIVERED),
++    ],
++)
++def test_shipment_allowed_moves(current, target):
++    assert current.can_transition_to(target)
++
++
++@pytest.mark.parametrize(
++    ("current", "target"),
++    [
++        (S.CREATED, S.DELIVERED),  # cannot skip steps
++        (S.DELIVERED, S.IN_TRANSIT),  # a late event never moves a shipment backwards
++        (S.IN_TRANSIT, S.PICKED_UP),
++        (S.RTO_DELIVERED, S.OUT_FOR_DELIVERY),
++    ],
++)
++def test_shipment_blocked_moves(current, target):
++    assert not current.can_transition_to(target)
++
++
++def test_final_statuses_have_no_next_step():
++    for final in (S.DELIVERED, S.RTO_DELIVERED, O.DELIVERED, O.CANCELLED):
++        assert final.allowed_next() == frozenset()
++    for final in (R.REFUNDED, R.COMPLETED, R.REJECTED, R.CANCELLED, RefundStatus.SUCCESS):
++        assert final.allowed_next() == frozenset()
++
++
++def test_return_path_and_exchange_path():
++    refund_path = [R.REQUESTED, R.APPROVED, R.PICKED_UP, R.RECEIVED, R.REFUND_INITIATED, R.REFUNDED]
++    exchange_path = [R.RECEIVED, R.REPLACEMENT_SHIPPED, R.COMPLETED]
++    for path in (refund_path, exchange_path):
++        for current, target in zip(path, path[1:], strict=False):
++            assert current.can_transition_to(target), f"{current} -> {target}"
++
++
++def test_return_can_be_cancelled_only_before_pickup():
++    assert R.APPROVED.can_transition_to(R.CANCELLED)
++    assert not R.PICKED_UP.can_transition_to(R.CANCELLED)
++
++
++def test_order_can_be_cancelled_only_before_shipping():
++    assert O.CONFIRMED.can_transition_to(O.CANCELLED)
++    assert not O.SHIPPED.can_transition_to(O.CANCELLED)
++
++
++def test_failed_refund_can_be_retried():
++    assert RefundStatus.INITIATED.can_transition_to(RefundStatus.FAILED)
++    assert RefundStatus.FAILED.can_transition_to(RefundStatus.INITIATED)
+diff --git a/backend/tests/test_worker.py b/backend/tests/test_worker.py
+new file mode 100644
+index 0000000..9930edb
+--- /dev/null
++++ b/backend/tests/test_worker.py
+@@ -0,0 +1,5 @@
++from app.notifications.worker import send_pending
++
++
++def test_worker_placeholder_sends_nothing_yet():
++    assert send_pending() == 0
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 3fc3bbf..63761ff 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -27,5 +27,15 @@ services:
+       - "8000:8000"
+     profiles: ["full"]   # start with: docker compose --profile full up --build
+ 
++  worker:
++    build: ./backend
++    command: ["uv", "run", "--no-dev", "python", "-m", "app.notifications.worker"]
++    depends_on:
++      db:
++        condition: service_healthy
++    environment:
++      DATABASE_URL: postgresql+psycopg://ordertrack:ordertrack@db:5432/ordertrack
++    profiles: ["full"]   # sends notifications from the outbox table
++
+ volumes:
+   pgdata:
+diff --git a/frontend/src/components/Layout.tsx b/frontend/src/components/Layout.tsx
+index 1406958..f8e1877 100644
+--- a/frontend/src/components/Layout.tsx
++++ b/frontend/src/components/Layout.tsx
+@@ -10,8 +10,11 @@ export function Layout() {
+             Order Tracking &amp; Returns
+           </Link>
+           <nav className="flex items-center gap-4 text-sm">
+-            <Link to="/" className="text-slate-600 hover:text-slate-900">
+-              Track order
++            <Link to="/orders" className="text-slate-600 hover:text-slate-900">
++              Your orders
++            </Link>
++            <Link to="/track" className="text-slate-600 hover:text-slate-900">
++              Track a parcel
+             </Link>
+             <Link to="/admin/login" className="text-slate-600 hover:text-slate-900">
+               Admin
+diff --git a/frontend/src/pages/LoginPage.tsx b/frontend/src/pages/LoginPage.tsx
+new file mode 100644
+index 0000000..17cf1c6
+--- /dev/null
++++ b/frontend/src/pages/LoginPage.tsx
+@@ -0,0 +1,62 @@
++import { useState, type FormEvent } from 'react'
++import { useNavigate } from 'react-router-dom'
++
++// CU-1: sign in with phone + one-time code.
++// TODO (B-05, B-11): call POST /api/v1/auth/otp/request, then /auth/otp/verify,
++// keep the customer token, and go to /orders. In demo mode the API returns the code.
++export function LoginPage() {
++  const navigate = useNavigate()
++  const [phone, setPhone] = useState('')
++  const [code, setCode] = useState('')
++  const [codeSent, setCodeSent] = useState(false)
++
++  function handleSubmit(event: FormEvent) {
++    event.preventDefault()
++    if (!codeSent) {
++      setCodeSent(true)
++      return
++    }
++    navigate('/orders')
++  }
++
++  return (
++    <section className="mx-auto max-w-md">
++      <h1 className="text-2xl font-semibold">Sign in</h1>
++      <p className="mt-1 text-sm text-slate-600">
++        {codeSent ? `Enter the 6-digit code sent to ${phone}.` : 'We will text a one-time code to your phone.'}
++      </p>
++
++      <form onSubmit={handleSubmit} className="mt-6 space-y-4 rounded-lg border border-slate-200 bg-white p-5">
++        <label className="block">
++          <span className="text-sm font-medium">Phone number</span>
++          <input
++            required
++            type="tel"
++            value={phone}
++            disabled={codeSent}
++            onChange={(e) => setPhone(e.target.value)}
++            placeholder="98765 43210"
++            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 disabled:bg-slate-100"
++          />
++        </label>
++        {codeSent && (
++          <label className="block">
++            <span className="text-sm font-medium">One-time code</span>
++            <input
++              required
++              inputMode="numeric"
++              maxLength={6}
++              value={code}
++              onChange={(e) => setCode(e.target.value)}
++              placeholder="123456"
++              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 tracking-widest"
++            />
++          </label>
++        )}
++        <button type="submit" className="w-full rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700">
++          {codeSent ? 'Verify and sign in' : 'Send code'}
++        </button>
++      </form>
++    </section>
++  )
++}
+diff --git a/frontend/src/pages/OrderPage.tsx b/frontend/src/pages/OrderPage.tsx
+index 58aa954..65f9097 100644
+--- a/frontend/src/pages/OrderPage.tsx
++++ b/frontend/src/pages/OrderPage.tsx
+@@ -1,18 +1,18 @@
+ import { Link, useParams } from 'react-router-dom'
+ 
+-// CT-2, CT-3, CT-4: order detail, timeline, items and return eligibility.
+-// TODO (B-09, B-16): load GET /api/v1/orders/{orderNumber} with the guest token.
++// CU-3, CU-4, CU-8: order detail with each shipment's tracking timeline, returns and cancel.
++// TODO (B-06, B-11): load GET /api/v1/me/orders/{orderNumber} with the customer token.
+ export function OrderPage() {
+   const { orderNumber } = useParams()
+ 
+   return (
+     <section>
+-      <Link to="/" className="text-sm text-slate-600 hover:text-slate-900">
+-        ← Track another order
++      <Link to="/orders" className="text-sm text-slate-600 hover:text-slate-900">
++        ← Your orders
+       </Link>
+       <h1 className="mt-2 text-2xl font-semibold">Order {orderNumber}</h1>
+       <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
+-        Order timeline, items and the return button will appear here.
++        Shipments with their tracking timelines, returns and the cancel button will appear here.
+       </div>
+     </section>
+   )
+diff --git a/frontend/src/pages/OrdersPage.tsx b/frontend/src/pages/OrdersPage.tsx
+new file mode 100644
+index 0000000..bcecc31
+--- /dev/null
++++ b/frontend/src/pages/OrdersPage.tsx
+@@ -0,0 +1,18 @@
++import { Link } from 'react-router-dom'
++
++// CU-2: the signed-in customer's orders, newest first.
++// TODO (B-06, B-11): load GET /api/v1/me/orders; send to /login without a token.
++export function OrdersPage() {
++  return (
++    <section>
++      <h1 className="text-2xl font-semibold">Your orders</h1>
++      <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
++        Your orders will appear here after you{' '}
++        <Link to="/login" className="font-medium text-slate-900 underline">
++          sign in
++        </Link>
++        .
++      </div>
++    </section>
++  )
++}
+diff --git a/frontend/src/pages/TrackPage.tsx b/frontend/src/pages/TrackPage.tsx
+index 35a8683..2ec0eca 100644
+--- a/frontend/src/pages/TrackPage.tsx
++++ b/frontend/src/pages/TrackPage.tsx
+@@ -1,51 +1,41 @@
+ import { useState, type FormEvent } from 'react'
+-import { useNavigate } from 'react-router-dom'
++import { useNavigate, useParams } from 'react-router-dom'
+ 
+-// CT-1: guest lookup with order number + phone.
+-// TODO (B-07): call POST /api/v1/track, store the guest token, then navigate.
++// PU-1: anyone with a tracking number (AWB) can follow one shipment, no sign-in.
++// TODO (B-24): load GET /api/v1/track/{awb} and show status + city-level events.
+ export function TrackPage() {
++  const { awb } = useParams()
+   const navigate = useNavigate()
+-  const [orderNumber, setOrderNumber] = useState('')
+-  const [phone, setPhone] = useState('')
++  const [input, setInput] = useState(awb ?? '')
+ 
+   function handleSubmit(event: FormEvent) {
+     event.preventDefault()
+-    navigate(`/orders/${encodeURIComponent(orderNumber.trim())}`)
++    navigate(`/track/${encodeURIComponent(input.trim())}`)
+   }
+ 
+   return (
+     <section className="mx-auto max-w-md">
+-      <h1 className="text-2xl font-semibold">Track your order</h1>
+-      <p className="mt-1 text-sm text-slate-600">
+-        Enter your order number and the phone number used at checkout.
+-      </p>
++      <h1 className="text-2xl font-semibold">Track a parcel</h1>
++      <p className="mt-1 text-sm text-slate-600">Enter the tracking number from your SMS or email.</p>
+ 
+-      <form onSubmit={handleSubmit} className="mt-6 space-y-4 rounded-lg border border-slate-200 bg-white p-5">
+-        <label className="block">
+-          <span className="text-sm font-medium">Order number</span>
+-          <input
+-            required
+-            value={orderNumber}
+-            onChange={(e) => setOrderNumber(e.target.value)}
+-            placeholder="ORD-10023"
+-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+-          />
+-        </label>
+-        <label className="block">
+-          <span className="text-sm font-medium">Phone number</span>
+-          <input
+-            required
+-            type="tel"
+-            value={phone}
+-            onChange={(e) => setPhone(e.target.value)}
+-            placeholder="98765 43210"
+-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2"
+-          />
+-        </label>
+-        <button type="submit" className="w-full rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700">
+-          Track order
++      <form onSubmit={handleSubmit} className="mt-6 flex gap-2">
++        <input
++          required
++          value={input}
++          onChange={(e) => setInput(e.target.value)}
++          placeholder="SX100045"
++          className="w-full rounded-md border border-slate-300 px-3 py-2"
++        />
++        <button type="submit" className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700">
++          Track
+         </button>
+       </form>
++
++      {awb && (
++        <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
++          Status and tracking events for {awb} will appear here.
++        </div>
++      )}
+     </section>
+   )
+ }
+diff --git a/frontend/src/pages/admin/AdminLoginPage.tsx b/frontend/src/pages/admin/AdminLoginPage.tsx
+index fcb6102..eb832f3 100644
+--- a/frontend/src/pages/admin/AdminLoginPage.tsx
++++ b/frontend/src/pages/admin/AdminLoginPage.tsx
+@@ -1,5 +1,5 @@
+ // AD-1: admin sign-in.
+-// TODO (B-17, B-24): call POST /api/v1/admin/auth/login and keep the JWT in memory.
++// TODO (B-22): call POST /api/v1/admin/auth/login and keep the JWT in memory.
+ export function AdminLoginPage() {
+   return (
+     <section className="mx-auto max-w-md">
+@@ -14,7 +14,7 @@ export function AdminLoginPage() {
+           <input type="password" required className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
+         </label>
+         <button type="submit" disabled className="w-full rounded-md bg-slate-400 px-4 py-2 font-medium text-white">
+-          Sign in (coming in Sprint 3)
++          Sign in (coming in Sprint 4)
+         </button>
+       </form>
+     </section>
+diff --git a/frontend/src/router.tsx b/frontend/src/router.tsx
+index fff1fb4..d0a431f 100644
+--- a/frontend/src/router.tsx
++++ b/frontend/src/router.tsx
+@@ -1,16 +1,23 @@
+-import { createBrowserRouter } from 'react-router-dom'
++import { Navigate, createBrowserRouter } from 'react-router-dom'
+ import { Layout } from './components/Layout'
+ import { AdminLoginPage } from './pages/admin/AdminLoginPage'
++import { LoginPage } from './pages/LoginPage'
+ import { NotFoundPage } from './pages/NotFoundPage'
+ import { OrderPage } from './pages/OrderPage'
++import { OrdersPage } from './pages/OrdersPage'
+ import { TrackPage } from './pages/TrackPage'
+ 
++// Routes from the HLD "Frontend architecture" table. More arrive with their backlog items.
+ export const router = createBrowserRouter([
+   {
+     element: <Layout />,
+     children: [
+-      { path: '/', element: <TrackPage /> },
++      { path: '/', element: <Navigate to="/orders" replace /> },
++      { path: '/login', element: <LoginPage /> },
++      { path: '/orders', element: <OrdersPage /> },
+       { path: '/orders/:orderNumber', element: <OrderPage /> },
++      { path: '/track', element: <TrackPage /> },
++      { path: '/track/:awb', element: <TrackPage /> },
+       { path: '/admin/login', element: <AdminLoginPage /> },
+       { path: '*', element: <NotFoundPage /> },
+     ],
