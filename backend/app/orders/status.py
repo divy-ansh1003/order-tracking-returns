@@ -1,20 +1,18 @@
-"""Order lifecycle. See the PRD "Status flows" diagram.
+"""Order status. See "State machines" in Design v2 and "Order status rollup" in the HLD.
 
-TODO (B-05): fill in ALLOWED_NEXT and add unit tests:
-    PLACED -> CONFIRMED | CANCELLED
-    CONFIRMED -> SHIPPED | CANCELLED
-    SHIPPED -> OUT_FOR_DELIVERY
-    OUT_FOR_DELIVERY -> DELIVERED
+The order status is never set by hand: orders.rollup (B-09) works it out from the
+order's forward shipments after every shipment change. ALLOWED_NEXT lists the moves
+that rollup (and cancellation) may make.
 """
 
 from enum import StrEnum
 
 
 class OrderStatus(StrEnum):
-    PLACED = "PLACED"
     CONFIRMED = "CONFIRMED"
+    PARTIALLY_SHIPPED = "PARTIALLY_SHIPPED"
     SHIPPED = "SHIPPED"
-    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
+    PARTIALLY_DELIVERED = "PARTIALLY_DELIVERED"
     DELIVERED = "DELIVERED"
     CANCELLED = "CANCELLED"
 
@@ -26,5 +24,13 @@ class OrderStatus(StrEnum):
 
 
 ALLOWED_NEXT: dict[OrderStatus, frozenset[OrderStatus]] = {
-    # TODO (B-05)
+    OrderStatus.CONFIRMED: frozenset(
+        {OrderStatus.PARTIALLY_SHIPPED, OrderStatus.SHIPPED, OrderStatus.CANCELLED}
+    ),
+    OrderStatus.PARTIALLY_SHIPPED: frozenset(
+        {OrderStatus.SHIPPED, OrderStatus.PARTIALLY_DELIVERED}
+    ),
+    OrderStatus.SHIPPED: frozenset({OrderStatus.PARTIALLY_DELIVERED, OrderStatus.DELIVERED}),
+    OrderStatus.PARTIALLY_DELIVERED: frozenset({OrderStatus.DELIVERED}),
+    # DELIVERED and CANCELLED are final.
 }
