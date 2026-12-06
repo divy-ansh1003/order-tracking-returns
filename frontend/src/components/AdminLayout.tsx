@@ -24,7 +24,7 @@ export function AdminLayout() {
           <NavLink to="/admin/messages" className={link}>Message log</NavLink>
         </nav>
         <div className="mt-auto flex flex-col gap-3 pt-6">
-          <BackendStatus />
+          <BackendStatus className="text-mist" />
           <button
             type="button"
             className="rounded-lg border border-ink-2 px-3 py-2 text-left text-sm text-mist hover:bg-ink-2"

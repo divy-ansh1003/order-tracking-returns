@@ -18,7 +18,27 @@ def test_all_18_tables_exist(migrated_session):
 
 
 def test_health_reports_database_up(api):
-    assert api.get("/api/v1/health").json() == {"status": "ok", "database": "up"}
+    reply = api.get("/api/v1/health")
+    assert reply.status_code == 200
+    assert reply.json() == {"status": "ok", "database": "up"}
+
+
+def test_health_is_503_when_the_database_is_down():
+    """A load balancer must see the failure in the status code, not only in the body."""
+    from fastapi.testclient import TestClient
+
+    from app.db.session import get_db
+    from app.main import create_app
+
+    class DownSession:
+        def execute(self, *args, **kwargs):
+            raise ConnectionError("database is down")
+
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: DownSession()
+    reply = TestClient(app).get("/api/v1/health")
+    assert reply.status_code == 503
+    assert reply.json() == {"status": "degraded", "database": "down"}
 
 
 def test_seed_loads_priyas_order(seeded):

@@ -3,8 +3,8 @@
 from datetime import datetime
 from fractions import Fraction
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from app.audit.models import ActorType, EntityType
 from app.audit.service import record
@@ -117,6 +117,7 @@ def customer_orders(db: Session, customer_id: int) -> list[OrderSummaryOut]:
         select(CustomerOrder)
         .where(CustomerOrder.customer_id == customer_id)
         .order_by(CustomerOrder.placed_at.desc())
+        .options(selectinload(CustomerOrder.items))  # one query for all items, not one per order
     )
     return [summary(order) for order in orders]
 
@@ -205,15 +206,20 @@ def admin_detail(order: CustomerOrder) -> AdminOrderDetailOut:
 def admin_list(
     db: Session, status: str | None, search: str | None, page: int, page_size: int
 ) -> tuple[list[OrderSummaryOut], int]:
-    query = select(CustomerOrder)
+    query = select(CustomerOrder).join(Customer, Customer.id == CustomerOrder.customer_id)
     if status:
         query = query.where(CustomerOrder.status == status)
     if search:
-        query = query.where(CustomerOrder.order_number.ilike(f"%{search.strip()}%"))
+        text_match = CustomerOrder.order_number.ilike(f"%{search.strip()}%")
+        digits = "".join(ch for ch in search if ch.isdigit())
+        # "98765 43210", "+91 9876543210" or the last digits all find Priya's orders.
+        phone_match = Customer.phone.like(f"%{digits[-10:]}%") if len(digits) >= 4 else None
+        query = query.where(text_match if phone_match is None else or_(text_match, phone_match))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(
         query.order_by(CustomerOrder.placed_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
+        .options(selectinload(CustomerOrder.items))
     )
     return [summary(order) for order in rows], total
