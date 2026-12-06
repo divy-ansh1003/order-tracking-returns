@@ -1,22 +1,48 @@
-// AD-1: admin sign-in.
-// TODO (B-22): call POST /api/v1/admin/auth/login and keep the JWT in memory.
+import { useMutation } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { adminLogin } from '../../api/endpoints'
+import { useAuth } from '../../auth/AuthContext'
+import { btnPrimary, ErrorNote, input } from '../../components/ui'
+
+// AD-1: staff sign in with email + password (the password comes from backend/.env or the seed output).
 export function AdminLoginPage() {
+  const navigate = useNavigate()
+  const { signInAdmin } = useAuth()
+  const [email, setEmail] = useState('admin@demo.store')
+  const [password, setPassword] = useState('')
+  const login = useMutation({
+    mutationFn: () => adminLogin(email, password),
+    onSuccess: (result) => {
+      signInAdmin(result.access_token)
+      navigate('/admin/orders', { replace: true })
+    },
+  })
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    login.mutate()
+  }
+
   return (
-    <section className="mx-auto max-w-md">
-      <h1 className="text-2xl font-semibold">Admin sign in</h1>
-      <form className="mt-6 space-y-4 rounded-lg border border-slate-200 bg-white p-5">
-        <label className="block">
-          <span className="text-sm font-medium">Email</span>
-          <input type="email" required className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
+    <div className="flex min-h-screen items-center justify-center bg-ink p-5">
+      <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-2xl bg-paper p-6">
+        <h1 className="font-display text-2xl font-bold">
+          Threadline <span className="text-accent">ops</span>
+        </h1>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold">Email</span>
+          <input className={input} type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <label className="block">
-          <span className="text-sm font-medium">Password</span>
-          <input type="password" required className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" />
+        <label className="flex flex-col gap-1.5">
+          <span className="text-sm font-semibold">Password</span>
+          <input className={input} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
-        <button type="submit" disabled className="w-full rounded-md bg-slate-400 px-4 py-2 font-medium text-white">
-          Sign in (coming in Sprint 4)
+        <ErrorNote error={login.error} />
+        <button type="submit" className={btnPrimary} disabled={login.isPending}>
+          {login.isPending ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
-    </section>
+    </div>
   )
 }

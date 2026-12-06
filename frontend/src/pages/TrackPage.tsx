@@ -1,41 +1,58 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { publicTracking } from '../api/endpoints'
+import { TrackingTimeline } from '../components/TrackingTimeline'
+import { btnPrimary, Card, ErrorNote, input, Loading, StatusBadge } from '../components/ui'
+import { formatDate, formatDateTime } from '../lib/format'
 
-// PU-1: anyone with a tracking number (AWB) can follow one shipment, no sign-in.
-// TODO (B-24): load GET /api/v1/track/{awb} and show status + city-level events.
+// PU-1: anyone with a tracking number can follow one parcel. No name, phone or address.
 export function TrackPage() {
   const { awb } = useParams()
   const navigate = useNavigate()
-  const [input, setInput] = useState(awb ?? '')
+  const [value, setValue] = useState(awb ?? '')
+  const tracking = useQuery({
+    queryKey: ['track', awb],
+    queryFn: () => publicTracking(awb!),
+    enabled: Boolean(awb),
+    refetchInterval: 5000,
+    retry: false,
+  })
 
-  function handleSubmit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault()
-    navigate(`/track/${encodeURIComponent(input.trim())}`)
+    navigate(`/track/${encodeURIComponent(value.trim().toUpperCase())}`)
   }
 
   return (
-    <section className="mx-auto max-w-md">
-      <h1 className="text-2xl font-semibold">Track a parcel</h1>
-      <p className="mt-1 text-sm text-slate-600">Enter the tracking number from your SMS or email.</p>
-
-      <form onSubmit={handleSubmit} className="mt-6 flex gap-2">
-        <input
-          required
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="SX100045"
-          className="w-full rounded-md border border-slate-300 px-3 py-2"
-        />
-        <button type="submit" className="rounded-md bg-slate-900 px-4 py-2 font-medium text-white hover:bg-slate-700">
-          Track
-        </button>
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-4">
+      <h1 className="font-display text-3xl font-bold">Track a parcel</h1>
+      <form onSubmit={submit} className="flex gap-2">
+        <label className="flex-1">
+          <span className="sr-only">Tracking number</span>
+          <input className={input} required placeholder="SX100045" value={value} onChange={(e) => setValue(e.target.value)} />
+        </label>
+        <button type="submit" className={btnPrimary}>Track</button>
       </form>
-
-      {awb && (
-        <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">
-          Status and tracking events for {awb} will appear here.
-        </div>
+      {awb && tracking.isPending && <Loading />}
+      <ErrorNote error={tracking.error} />
+      {tracking.data && (
+        <Card className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-mono font-semibold">{tracking.data.awb}</span>
+            <StatusBadge status={tracking.data.status} />
+          </div>
+          <p className="text-xs text-soft">
+            {tracking.data.courier}
+            {tracking.data.delivered_at
+              ? ` · delivered ${formatDateTime(tracking.data.delivered_at)}`
+              : tracking.data.promised_date
+                ? ` · expected by ${formatDate(tracking.data.promised_date)}`
+                : ''}
+          </p>
+          <TrackingTimeline events={tracking.data.events} />
+        </Card>
       )}
-    </section>
+    </div>
   )
 }

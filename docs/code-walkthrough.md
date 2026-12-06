@@ -179,3 +179,77 @@ Every 2 seconds: takes `PENDING` notifications with `FOR UPDATE SKIP LOCKED` (tw
 4. As admin: `POST /admin/shipments/<pickup awb>/simulate` with `{}` four times.
 5. As Priya: `GET /me/returns/RMA-1001` → `REFUNDED`, with the full timeline.
 6. Start the worker in a second terminal (`uv run python -m app.notifications.worker`), then `GET /me/notifications` → every message, newest first.
+
+## Day 4: the screens (customer app and admin panel)
+
+The React app in `frontend/src` talks only to the API we built on Days 1–3. No business rule lives in the browser: refund amounts, return windows and allowed status changes all come from the backend.
+
+### How the frontend is organised
+
+| Folder / file | What it does |
+| --- | --- |
+| `api/types.ts` | TypeScript shapes of every API answer (money is always integer paise) |
+| `api/endpoints.ts` | One small function per endpoint, e.g. `createReturn(token, order, body, idempotencyKey)` |
+| `auth/AuthContext.tsx` | Who is signed in. Customer token in `localStorage` (stays signed in); admin token in `sessionStorage` (forgotten when the tab closes) |
+| `auth/Guards.tsx` | `RequireCustomer` / `RequireAdmin`: signed-out visitors go to the right sign-in page |
+| `auth/useApi.ts` | On a 401/403 answer, signs the user out so they can sign in again |
+| `components/ui.tsx` | Buttons, cards, `StatusBadge` (colour **and** words), `Loading`, `ErrorNote` (shows the backend's own message) |
+| `components/TrackingTimeline.tsx`, `ShipmentCard.tsx` | One parcel: contents, AWB, failed-attempt banner, timeline. Used by both sides |
+| `components/CourierButtons.tsx` | Admin only: plays the courier through the real signed webhook |
+| `components/CustomerLayout.tsx` | Phone-sized layout: header, bottom tabs (Orders, Messages, Account) |
+| `components/AdminLayout.tsx` | Wide layout with a sidebar |
+| `lib/format.ts` | `formatRupees(101200)` → `₹1,012`, dates, `humanize('OUT_FOR_DELIVERY')` → `Out for delivery` |
+| `router.tsx` | Every URL and which page it shows |
+
+Data fetching uses TanStack Query. Customer pages refetch every 4–5 seconds, which is how a courier event clicked in the admin window shows up on Priya's phone without a reload.
+
+### Screens
+
+| URL | Screen | Backlog |
+| --- | --- | --- |
+| `/login` | Phone → 6-digit code (demo mode shows the code, with a **Fill in** button) | CU-1 |
+| `/orders` | Order cards with status badges | CU-2 |
+| `/orders/:n` | One card per parcel with its timeline, **Return items** with the last day, returns, payment summary | CU-3, CU-8 |
+| `/orders/:n/return` | 3 steps: items → reason → review (refund method + the live refund breakdown) → **Confirm return** | CU-5, CU-7 |
+| `/returns/:rma` | Progress steps, pickup tracking, full history, **Cancel this return** before pickup | CU-8 |
+| `/messages`, `/account` | Every SMS we sent; store credit balance and sign out | CU-9 |
+| `/track/:awb` | Public tracking without signing in (no name, phone or address) | PU-1 |
+| `/admin/orders` | Filter + search, **+ Create test order** (stands in for checkout) | AD-2 |
+| `/admin/orders/:n` | Items with **Pack into a new parcel**; each parcel with the courier simulator (**Next event**, **Delivery failed**, **Send back to warehouse (RTO)**) | AD-3, AD-4 |
+| `/admin/returns`, `/admin/returns/:rma` | Returns list; pickup simulator; **Accept and refund** / **Reject…** while the parcel is picked up | AD-5, AD-6 |
+| `/admin/refunds` | Failed refunds with **Retry** (same idempotency key, so never paid twice) | AD-7 |
+| `/admin/messages` | The outbox: `PENDING` until the worker sends it | AD-8 |
+
+### Design choices worth saying out loud
+
+- **The double-click guard starts in the browser.** The return form creates one `crypto.randomUUID()` when it opens and sends it as `Idempotency-Key` on every submit. A double click or a retry after a timeout hits the same key, so the backend returns the same RMA instead of making two.
+- **The refund number is the backend's.** The review step calls `/returns/quote`; the screen only formats what comes back. The browser can't show ₹1,012 while the server pays ₹1,087.
+- **Errors say what happened.** `ErrorNote` shows the backend's message ("Return window closed on 2 Dec") instead of "Something went wrong".
+- **Accessible by default.** Badges always have words, not just colour; every input has a label; focus shows an orange ring; buttons are at least 44 px tall.
+- **One app for phone and laptop.** The customer app is responsive (Tailwind `md:`/`lg:` breakpoints). On a phone: one column and bottom tabs. On a laptop (768 px and wider): the tabs move into the header and pages use two columns — on the order page, parcels sit on the left with the return button and payment on the right; in the return review, the refund breakdown stays beside the choices. The admin panel works on both too (sidebar on a laptop, menu on top on a phone).
+- **Manual accept/reject is only offered while the return is `PICKED_UP`.** Once the courier marks the pickup delivered, the backend accepts it on its own (Day 3), so the button would have nothing to do.
+
+### Bug found while building
+
+| Bug | Fix |
+| --- | --- |
+| The admin "Warehouse check" appeared after the pickup was delivered, when the backend had already accepted the return and the button could only fail | Show it only while the return is `PICKED_UP` |
+
+### Checked
+
+- `npm run lint` (oxlint) clean; `npm run build` (TypeScript + Vite) passes.
+- The same click-through passes at phone width (390 px) and laptop width (1440 px).
+- Clicked through the whole of Priya's week in a real browser against the seeded backend, with no console errors: sign in → orders → parcel tracking → return (₹1,012) → admin marks the jeans **Delivery failed** → Priya sees the orange banner → admin packs the COD kurta → pickup → accept → refund `SUCCESS` → every SMS on Priya's Messages tab.
+
+### Try it (click path)
+
+Before each run: `uv run python -m scripts.seed --reset` in `backend`, and keep the API, the worker and `npm run dev` running.
+
+1. **Customer window** http://localhost:5173 → phone `9876543210` → **Send code** → **Fill in** → **Verify and sign in**.
+2. Open **ORD-10023**: parcel 1 delivered, parcel 2 in transit.
+3. **Admin window** (incognito) http://localhost:5173/admin/login → sign in → **ORD-10023** → on Parcel 2 click **Next event: Out for delivery**, then **Delivery failed**.
+4. Back in the customer window (no reload): Parcel 2 turns orange with "Customer not available. Attempt 1 of 3".
+5. Customer: **Return items** → shirt quantity 1 → **Continue** → *Size or fit issue* → **Continue** → see the breakdown (₹1,000 − ₹100 + ₹162 − ₹50 = **₹1,012**) → **Confirm return · ₹1,012**.
+6. Admin: **Returns** → **RMA-1001** → click **Next event** until the pickup is delivered (or after the first click, **Accept and refund ₹1,012**).
+7. Customer: the return shows **Refunded**; **Messages** shows each SMS.
+8. Admin: **ORD-10024** → pick 1 in *Pack now* → **Pack into a new parcel** → a new AWB appears.

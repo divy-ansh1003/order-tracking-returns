@@ -1,5 +1,25 @@
 @import "tailwindcss";
 
+/* Brand colours (same as the demo deck and the screen mockups) */
+@theme {
+  --color-ink: #14213D;
+  --color-ink-2: #2E3C5C;
+  --color-paper: #F7F6F2;
+  --color-paper-2: #ECEAE3;
+  --color-line: #D6D2C6;
+  --color-soft: #4A5568;
+  --color-mist: #C9D3E3;
+  --color-accent: #F2A541;
+  --font-sans: "Inter", Arial, sans-serif;
+  --font-display: "Space Grotesk", Verdana, sans-serif;
+}
+
 body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+  @apply bg-paper text-ink antialiased;
+}
+
+/* Visible keyboard focus everywhere */
+:focus-visible {
+  outline: 3px solid #F2A541;
+  outline-offset: 2px;
 }
