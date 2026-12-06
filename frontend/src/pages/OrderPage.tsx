@@ -7,7 +7,7 @@ import { ShipmentCard } from '../components/ShipmentCard'
 import { btnPrimary, Card, ErrorNote, Loading, Row, StatusBadge } from '../components/ui'
 import { formatDate, formatRupees, paymentLabel } from '../lib/format'
 
-// CU-3, CU-8: each parcel with its tracking timeline, the order's returns and the payment.
+// CU-3: each parcel with its tracking timeline, the order's returns and the payment.
 export function OrderPage() {
   const { orderNumber = '' } = useParams()
   const token = useAuth().customer!.token

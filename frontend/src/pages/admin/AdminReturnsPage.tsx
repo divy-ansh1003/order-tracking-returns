@@ -10,7 +10,7 @@ import { select, table, tableWrap, td, th } from './adminTable'
 
 const STATUSES = ['', 'APPROVED', 'PICKED_UP', 'RECEIVED', 'REFUND_INITIATED', 'REFUNDED', 'REJECTED', 'CANCELLED']
 
-// AD-5: every return, newest first.
+// AD-4: every return, newest first.
 export function AdminReturnsPage() {
   const token = useAuth().adminToken!
   const [status, setStatus] = useState('')

@@ -6,7 +6,7 @@ import { ErrorNote, Loading, StatusBadge } from '../../components/ui'
 import { formatDateTime, humanize } from '../../lib/format'
 import { table, tableWrap, td, th } from './adminTable'
 
-// AD-8: everything the outbox holds. PENDING means the worker hasn't sent it yet.
+// AD-6: everything the outbox holds. PENDING means the worker hasn't sent it yet.
 export function AdminMessagesPage() {
   const token = useAuth().adminToken!
   const log = useQuery({ queryKey: ['admin-messages'], queryFn: () => messageLog(token), refetchInterval: 4000 })

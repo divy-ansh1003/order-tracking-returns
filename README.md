@@ -4,18 +4,28 @@ A portfolio MVP of the post-purchase side of a single-brand online store, modell
 
 - Customers sign in with a **phone OTP** and see every order, split into **shipments** with courier tracking timelines.
 - A (simulated) **courier sends signed webhook events**: picked up, in transit, out for delivery, delivered, failed attempts and return to origin.
-- Customers **return or exchange** items within 7 days of delivery, see the **calculated refund** first, and choose **original payment or store credit**.
+- Customers **return** items within 7 days of delivery, see the **calculated refund** first, and choose **original payment or store credit** (exchanges are planned for a later version).
 - Return pickups travel as **reverse shipments**; refunds go through a (simulated) **payment gateway** with safe retries.
 - Every status change sends a **notification** through an outbox and a background worker.
-- An admin panel creates test orders, packs shipments, simulates courier events, receives returns and retries failed refunds.
+- An admin panel creates test orders, packs shipments, simulates courier events, accepts or rejects returns and retries failed refunds.
 
-| Doc | What it covers |
-| --- | --- |
-| Discovery notes | Pain points and problem statement |
-| Design v2 | The realistic redesign: decisions, scope, state machines, data model, plan |
-| PRD | User stories (CU, PU, CR, AD), business rules, refund formula, status flows |
-| HLD | Architecture, modules, full SQL schema, API design, key flows, security |
-| Backlog & Sprint 1 | Prioritised backlog (B-01 … B-34) and the Sprint 1 plan |
+## Documents
+
+Kept up to date with the code: every pull request ticks "docs updated" in its template, and each release adds a CHANGELOG entry.
+
+| Document | What it covers | Where |
+| --- | --- | --- |
+| PRD | Final MVP scope, user stories (CU, PU, CR, AD), business rules, refund formula, status flows, NFRs | Project docs (Claude) |
+| HLD | Architecture, modules, schema, API with real examples, key flows, security, decisions, risks | Project docs (Claude) |
+| Test report | 95 tests by area, NFR compliance, hidden NFRs, performance and accessibility results, defects | Project docs (Claude) |
+| Deployment & release strategy | Blue-green releases, expand-and-contract migrations, rollback plan, release checklist | Project docs (Claude) |
+| Handover & runbook | How to run, operate and extend the system; known issues; who owns what | Project docs (Claude) |
+| Closure report | Goals against results, metrics, lessons learned, next steps | Project docs (Claude) |
+| AI usage note | How AI was used and how its output was checked | Project docs (Claude) |
+| Backlog and 6-day plan | Every backlog item with its day and status | Project docs (Claude) |
+| Demo click-path script | The 3-minute demo, step by step, with fallbacks | Project docs (Claude) |
+| [Code walkthrough](docs/code-walkthrough.md) | How the code fits together, day by day, with Swagger and click paths | This repo |
+| [CHANGELOG](CHANGELOG.md) | What changed in each version | This repo |
 
 ## Tech stack
 
@@ -148,4 +158,4 @@ uv run alembic upgrade head
 
 ## What's next
 
-Days 1–4 of the 6-day plan are in: the whole backend for Priya's week and the React screens for both sides — the customer app at http://localhost:5173 and the admin panel at http://localhost:5173/admin. Next: fixes from the click-through, then the final documents and presentation. See `docs/code-walkthrough.md` for how the code fits together, with Swagger walkthroughs.
+Days 1–4 of the 6-day plan are in: the whole backend for Priya's week and the React screens for both sides — the customer app at http://localhost:5173 and the admin panel at http://localhost:5173/admin. Version 1.0.0 is the MVP demo build: the full returns flow on both phone and laptop, with all documents above. Next come the interactive presentation, rehearsal and a backup demo video; after the MVP, exchanges, customer cancellation and a hosted deployment (see the deployment strategy). See `docs/code-walkthrough.md` for how the code fits together, with Swagger walkthroughs.

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { getPing } from '../api/client'
 
 // A small dot at the bottom: green when the frontend can reach the backend.
-export function BackendStatus() {
+export function BackendStatus({ className = 'text-soft' }: { className?: string }) {
   const { data, isPending, isError } = useQuery({
     queryKey: ['ping'],
     queryFn: getPing,
@@ -16,7 +16,7 @@ export function BackendStatus() {
       : ['bg-[#1E5631]', `Backend ${data.status}`]
 
   return (
-    <p className="flex items-center gap-2 text-xs text-soft">
+    <p className={`flex items-center gap-2 text-xs ${className}`}>
       <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
       {label}
     </p>
