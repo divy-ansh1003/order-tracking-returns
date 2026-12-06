@@ -205,20 +205,20 @@ Data fetching uses TanStack Query. Customer pages refetch every 4–5 seconds, w
 
 ### Screens
 
-| URL | Screen | Backlog |
+| URL | Screen | PRD story |
 | --- | --- | --- |
 | `/login` | Phone → 6-digit code (demo mode shows the code, with a **Fill in** button) | CU-1 |
 | `/orders` | Order cards with status badges | CU-2 |
-| `/orders/:n` | One card per parcel with its timeline, **Return items** with the last day, returns, payment summary | CU-3, CU-8 |
+| `/orders/:n` | One card per parcel with its timeline, **Return items** with the last day, returns, payment summary | CU-3 |
 | `/orders/:n/return` | 3 steps: items → reason → review (refund method + the live refund breakdown) → **Confirm return** | CU-5, CU-7 |
 | `/returns/:rma` | Progress steps, pickup tracking, full history, **Cancel this return** before pickup | CU-8 |
-| `/messages`, `/account` | Every SMS we sent; store credit balance and sign out | CU-9 |
+| `/messages`, `/account` | Every SMS we sent; store credit balance and sign out | CU-9, CU-7 |
 | `/track/:awb` | Public tracking without signing in (no name, phone or address) | PU-1 |
-| `/admin/orders` | Filter + search, **+ Create test order** (stands in for checkout) | AD-2 |
-| `/admin/orders/:n` | Items with **Pack into a new parcel**; each parcel with the courier simulator (**Next event**, **Delivery failed**, **Send back to warehouse (RTO)**) | AD-3, AD-4 |
-| `/admin/returns`, `/admin/returns/:rma` | Returns list; pickup simulator; **Accept and refund** / **Reject…** while the parcel is picked up | AD-5, AD-6 |
-| `/admin/refunds` | Failed refunds with **Retry** (same idempotency key, so never paid twice) | AD-7 |
-| `/admin/messages` | The outbox: `PENDING` until the worker sends it | AD-8 |
+| `/admin/orders` | Filter + search, **+ Create test order** (stands in for checkout) | AD-1 |
+| `/admin/orders/:n` | Items with **Pack into a new parcel**; each parcel with the courier simulator (**Next event**, **Delivery failed**, **Send back to warehouse (RTO)**) | AD-2, AD-3 |
+| `/admin/returns`, `/admin/returns/:rma` | Returns list; pickup simulator; **Accept and refund** / **Reject…** while the parcel is picked up | AD-3, AD-4, AD-6 |
+| `/admin/refunds` | Failed refunds with **Retry** (same idempotency key, so never paid twice) | AD-5 |
+| `/admin/messages` | The outbox: `PENDING` until the worker sends it | AD-6 |
 
 ### Design choices worth saying out loud
 
@@ -253,3 +253,18 @@ Before each run: `uv run python -m scripts.seed --reset` in `backend`, and keep 
 6. Admin: **Returns** → **RMA-1001** → click **Next event** until the pickup is delivered (or after the first click, **Accept and refund ₹1,012**).
 7. Customer: the return shows **Refunded**; **Messages** shows each SMS.
 8. Admin: **ORD-10024** → pick 1 in *Pack now* → **Pack into a new parcel** → a new AWB appears.
+
+## Day 5: Week 4 checks (testing, NFRs, release readiness)
+
+The app was checked against the PRD and its non-functional requirements, then made ready to release safely. Four real problems were found and fixed; the suite is now 95 tests.
+
+| Check | What was found | Fix | Where |
+| --- | --- | --- | --- |
+| Performance: 498 orders for one customer, 200 timed requests per endpoint | `GET /me/orders` ran one query per order (N+1): 238 ms median | Load every order's items in one query with `selectinload` | `app/orders/service.py`; `test_customer_order_list_loads_items_in_one_query` counts the queries |
+| Spec check against the PRD | AD-1 says admins search by order number **or phone**; only order numbers worked | Search also matches the phone's digits ("98765 43210", "+91 …") | `admin_list` in `app/orders/service.py`; `test_admin_search_finds_orders_by_phone_or_order_number` |
+| Outage: Postgres stopped under the running API | `/health` said "database down" but returned HTTP 200 | Returns 503, so a load balancer or a blue-green switch stops sending traffic | `app/api/v1/ping.py`; `test_health_is_503_when_the_database_is_down` |
+| Accessibility: axe-core WCAG 2 AA on 12 screens | Two low-contrast labels in the admin panel | Darker text colours | `AdminLoginPage.tsx`, `BackendStatus.tsx` (now takes a colour) |
+
+**Why the N+1 test adds five orders first:** with Priya's two seeded orders, one query per order is only three queries, so the test would pass even without the fix. With seven orders the old code runs eight queries and the test fails, which proves it guards the fix.
+
+**Docs kept up to date:** `.github/pull_request_template.md` asks every pull request to tick tests, docs and "safe to release" (expand-only migrations, no secrets). `CHANGELOG.md` records each version; this build is `v1.0.0`.

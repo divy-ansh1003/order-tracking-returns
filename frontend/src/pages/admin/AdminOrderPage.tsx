@@ -10,7 +10,7 @@ import { btnAccent, Card, ErrorNote, Loading, StatusBadge } from '../../componen
 import { formatDate, formatRupees, paymentLabel } from '../../lib/format'
 import { table, tableWrap, td, th } from './adminTable'
 
-// AD-3, AD-4: pack items into a parcel (one AWB each), then move each parcel along.
+// AD-2, AD-3: pack items into a parcel (one AWB each), then move each parcel along.
 export function AdminOrderPage() {
   const { orderNumber = '' } = useParams()
   const token = useAuth().adminToken!

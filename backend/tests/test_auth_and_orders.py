@@ -80,3 +80,37 @@ def test_admin_list_filters_by_status(api):
     page = api.get("/api/v1/admin/orders?status=DELIVERED", headers=admin(api)).json()
     assert {o["order_number"] for o in page["items"]} == {"ORD-10025", "ORD-10026"}
     assert page["total"] == 2
+
+
+def test_admin_search_finds_orders_by_phone_or_order_number(api):
+    def numbers(search):
+        page = api.get("/api/v1/admin/orders", params={"search": search}, headers=admin(api)).json()
+        return {o["order_number"] for o in page["items"]}
+
+    assert numbers("98765 43210") == {"ORD-10023", "ORD-10024"}  # Priya, typed with a space
+    assert numbers("+91 9988776655") == {"ORD-10026"}  # Ananya, with the country code
+    assert numbers("10025") == {"ORD-10025"}  # part of an order number
+    assert numbers("0000000000") == set()
+
+
+def test_customer_order_list_loads_items_in_one_query(api, seeded):
+    from sqlalchemy import event
+
+    for _ in range(5):  # 7 orders in all, so a query per order would show
+        api.post(
+            "/api/v1/admin/orders",
+            headers=admin(api),
+            json={"customer_phone": PRIYA, "items": [{"sku": "SHIRT-BLU-S", "quantity": 1}]},
+        )
+    priya = sign_in(api)
+    statements = []
+    engine = seeded.kw["bind"]
+    listener = lambda *args: statements.append(args[2])  # noqa: E731
+    event.listen(engine, "before_cursor_execute", listener)
+    try:
+        orders = api.get("/api/v1/me/orders", headers=priya).json()
+    finally:
+        event.remove(engine, "before_cursor_execute", listener)
+    assert len(orders) == 7 and [o["item_count"] for o in orders][-2:] == [1, 3]
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(selects) <= 3  # orders + their items, however many orders (no N+1)

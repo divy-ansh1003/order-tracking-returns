@@ -18,7 +18,7 @@ const SKUS = [
   ['INNER-M', 'Innerwear pack · M · ₹500 (not returnable)'],
 ]
 
-// AD-2: every order, filter by status, search by order number or phone; and a stand-in for checkout.
+// AD-1: every order, filter by status, search by order number or phone; and a stand-in for checkout.
 export function AdminOrdersPage() {
   const token = useAuth().adminToken!
   const [status, setStatus] = useState('')

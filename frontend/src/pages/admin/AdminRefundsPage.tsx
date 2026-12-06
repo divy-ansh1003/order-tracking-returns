@@ -7,7 +7,7 @@ import { btnPrimary, ErrorNote, Loading, StatusBadge } from '../../components/ui
 import { formatDateTime, formatRupees } from '../../lib/format'
 import { select, table, tableWrap, td, th } from './adminTable'
 
-// AD-7: refunds the gateway turned down. Retry reuses the same idempotency key, so it can't pay twice.
+// AD-5: refunds the gateway turned down. Retry reuses the same idempotency key, so it can't pay twice.
 export function AdminRefundsPage() {
   const token = useAuth().adminToken!
   const queryClient = useQueryClient()

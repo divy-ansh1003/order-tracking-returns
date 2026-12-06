@@ -9,7 +9,7 @@ import { TrackingTimeline } from '../../components/TrackingTimeline'
 import { btnAccent, btnQuiet, Card, ErrorNote, input, Loading, Row, StatusBadge } from '../../components/ui'
 import { formatDateTime, formatRupees, humanize } from '../../lib/format'
 
-// AD-6: move the pickup along, then check the item at the warehouse: accept (refund starts) or reject.
+// AD-3, AD-4, AD-6: move the pickup along, then check the item at the warehouse: accept (refund starts) or reject.
 export function AdminReturnPage() {
   const { rma = '' } = useParams()
   const token = useAuth().adminToken!

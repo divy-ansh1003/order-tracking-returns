@@ -28,7 +28,7 @@ export function AdminLoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-ink p-5">
       <form onSubmit={submit} className="flex w-full max-w-sm flex-col gap-4 rounded-2xl bg-paper p-6">
         <h1 className="font-display text-2xl font-bold">
-          Threadline <span className="text-accent">ops</span>
+          Threadline <span className="text-[#9A5B00]">ops</span>
         </h1>
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold">Email</span>
