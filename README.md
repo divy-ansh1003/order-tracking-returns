@@ -76,7 +76,12 @@ npm install
 npm run dev
 ```
 
-The footer of the web app shows a green dot when the frontend can reach the backend.
+Open two windows:
+
+- **Customer:** http://localhost:5173. Sign in as Priya with `9876543210`; in demo mode the code is shown on screen.
+- **Admin:** an incognito/private window at http://localhost:5173/admin/login, email `admin@demo.store`, password from `DEMO_ADMIN_PASSWORD` in `backend/.env` (or the line the seed prints).
+
+The footer shows a green dot when the frontend can reach the backend. Customer screens refresh every few seconds, so courier events you send from the admin window appear by themselves.
 
 Useful URLs:
 
@@ -143,4 +148,4 @@ uv run alembic upgrade head
 
 ## What's next
 
-Days 1–3 of the 6-day plan are in: the whole backend for Priya's week, from OTP sign-in and courier tracking to returns, refunds and messages. Next: the React screens (customer and admin). See `docs/code-walkthrough.md` for how the code fits together, with Swagger walkthroughs.
+Days 1–4 of the 6-day plan are in: the whole backend for Priya's week and the React screens for both sides — the customer app at http://localhost:5173 and the admin panel at http://localhost:5173/admin. Next: fixes from the click-through, then the final documents and presentation. See `docs/code-walkthrough.md` for how the code fits together, with Swagger walkthroughs.

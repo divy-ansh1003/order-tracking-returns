@@ -1,19 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { getPing } from '../api/client'
 
-// Shows whether the frontend can reach the backend. Useful while setting up.
+// A small dot at the bottom: green when the frontend can reach the backend.
 export function BackendStatus() {
-  const { data, isPending, isError } = useQuery({ queryKey: ['ping'], queryFn: getPing })
+  const { data, isPending, isError } = useQuery({
+    queryKey: ['ping'],
+    queryFn: getPing,
+    refetchInterval: 15_000,
+  })
 
   const [dot, label] = isPending
-    ? ['bg-slate-400', 'Checking backend…']
+    ? ['bg-soft', 'Checking backend…']
     : isError
-      ? ['bg-red-500', 'Backend not reachable']
-      : ['bg-green-500', `Backend ${data.status}`]
+      ? ['bg-[#C2410C]', 'Backend not reachable']
+      : ['bg-[#1E5631]', `Backend ${data.status}`]
 
   return (
-    <p className="flex items-center gap-2 text-xs text-slate-500">
-      <span className={`inline-block h-2 w-2 rounded-full ${dot}`} />
+    <p className="flex items-center gap-2 text-xs text-soft">
+      <span className={`inline-block h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
       {label}
     </p>
   )
