@@ -24,6 +24,7 @@ Kept up to date with the code: every pull request ticks "docs updated" in its te
 | AI usage note | How AI was used and how its output was checked | Project docs (Claude) |
 | Backlog and 6-day plan | Every backlog item with its day and status | Project docs (Claude) |
 | Demo click-path script | The 3-minute demo, step by step, with fallbacks | Project docs (Claude) |
+| [HANDOVER](HANDOVER.md) | Start here if you are taking over the project: checklist, setup, key decisions, common problems, remaining work | This repo |
 | [Code walkthrough](docs/code-walkthrough.md) | How the code fits together, day by day, with Swagger and click paths | This repo |
 | [CHANGELOG](CHANGELOG.md) | What changed in each version | This repo |
 
